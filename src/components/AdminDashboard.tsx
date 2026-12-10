@@ -1,0 +1,721 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  CheckCircle2,
+  Eye,
+  ImagePlus,
+  Lock,
+  LogOut,
+  Settings,
+  ShieldCheck,
+} from "lucide-react";
+import { toast } from "sonner";
+import { formatDateTimeVN, formatVND } from "@/lib/format";
+import { compressImageFile } from "@/lib/image-compress";
+import { NativeDialog } from "@/components/NativeDialog";
+import type { Order, Report, ShopSettings, WalletTopup } from "@/types/secondhand";
+
+interface AdminOverviewData {
+  storageMode: "supabase" | "local";
+  settings: ShopSettings;
+  topups: WalletTopup[];
+  orders: Order[];
+  allOrdersCount: number;
+  reports: Report[];
+  listingsCount: number;
+  profilesCount: number;
+}
+
+export function AdminDashboard({
+  initialAuthenticated,
+}: {
+  initialAuthenticated: boolean;
+}) {
+  const [authenticated, setAuthenticated] = useState(initialAuthenticated);
+  const [pin, setPin] = useState("");
+  const [loggingIn, setLoggingIn] = useState(false);
+
+  const [tab, setTab] = useState<"bills" | "disputes" | "settings">("bills");
+  const [overview, setOverview] = useState<AdminOverviewData | null>(null);
+  const [billNotes, setBillNotes] = useState<Record<string, string>>({});
+  const [proofPreviewId, setProofPreviewId] = useState<string | null>(null);
+  const [exceptionReasons, setExceptionReasons] = useState<Record<string, string>>({});
+
+  // Settings form state
+  const [shopName, setShopName] = useState("");
+  const [announcement, setAnnouncement] = useState("");
+  const [bankName, setBankName] = useState("");
+  const [bankAccountNumber, setBankAccountNumber] = useState("");
+  const [bankAccountName, setBankAccountName] = useState("");
+  const [qrFile, setQrFile] = useState<File | null>(null);
+  const [savingSettings, setSavingSettings] = useState(false);
+
+  const loadOverview = useCallback(async () => {
+    const res = await fetch("/api/admin/overview", { cache: "no-store" });
+    if (res.status === 401) {
+      setAuthenticated(false);
+      return;
+    }
+    if (!res.ok) return;
+    const json = (await res.json()) as AdminOverviewData;
+    setOverview(json);
+    setShopName(json.settings.shopName);
+    setAnnouncement(json.settings.announcement);
+    setBankName(json.settings.bankName);
+    setBankAccountNumber(json.settings.bankAccountNumber);
+    setBankAccountName(json.settings.bankAccountName);
+  }, []);
+
+  useEffect(() => {
+    if (authenticated) {
+      loadOverview();
+    }
+  }, [authenticated, loadOverview]);
+
+  async function handlePinLogin(e: React.FormEvent) {
+    e.preventDefault();
+    setLoggingIn(true);
+    try {
+      const res = await fetch("/api/admin/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pin }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        toast.error(data.error || "Mã PIN không đúng.");
+        return;
+      }
+      setAuthenticated(true);
+      setPin("");
+      toast.success("Đã mở trang quản trị Chợ Nhà Mình.");
+    } finally {
+      setLoggingIn(false);
+    }
+  }
+
+  async function handleLogout() {
+    await fetch("/api/admin/auth", { method: "DELETE" });
+    setAuthenticated(false);
+    setOverview(null);
+  }
+
+  async function handleReviewBill(
+    topupId: string,
+    billStatus: "manual_verified" | "needs_review"
+  ) {
+    const res = await fetch(`/api/admin/topups/${topupId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        billStatus,
+        billNote: billNotes[topupId] ?? "",
+      }),
+    });
+    const data = (await res.json()) as { error?: string };
+    if (!res.ok) {
+      toast.error(data.error || "Không duyệt được phiếu nạp.");
+      return;
+    }
+    toast.success(
+      billStatus === "manual_verified"
+        ? "Đã duyệt bill và cộng tiền vào ví người dùng!"
+        : "Đã đánh dấu cần kiểm tra lại."
+    );
+    await loadOverview();
+  }
+
+  async function handleOrderAction(orderId: string, payload: Record<string, unknown>) {
+    const res = await fetch(`/api/admin/orders/${orderId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = (await res.json()) as { error?: string };
+    if (!res.ok) {
+      toast.error(data.error || "Không xử lý được đơn.");
+      return;
+    }
+    toast.success("Đã cập nhật kết quả xử lý đơn hàng.");
+    await loadOverview();
+  }
+
+  async function handleReportStatus(reportId: string, status: "reviewed" | "dismissed") {
+    const res = await fetch(`/api/admin/reports/${reportId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status }),
+    });
+    if (res.ok) {
+      toast.success("Đã cập nhật trạng thái báo cáo.");
+      await loadOverview();
+    }
+  }
+
+  async function handleQrSelect(e: React.ChangeEvent<HTMLInputElement>) {
+    const raw = e.target.files?.[0];
+    if (!raw) return;
+    const compressed = await compressImageFile(raw, { maxDimension: 1000, quality: 0.8 });
+    setQrFile(compressed);
+    toast.info(`Đã nén ảnh QR WebP (${Math.round(compressed.size / 1024)} KB)`);
+  }
+
+  async function handleSaveSettings(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingSettings(true);
+    try {
+      const form = new FormData();
+      form.set("shopName", shopName);
+      form.set("announcement", announcement);
+      form.set("bankName", bankName);
+      form.set("bankAccountNumber", bankAccountNumber);
+      form.set("bankAccountName", bankAccountName);
+      if (qrFile) form.set("qrImage", qrFile);
+
+      const res = await fetch("/api/admin/settings", { method: "PATCH", body: form });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        toast.error(data.error || "Không lưu được cài đặt.");
+        return;
+      }
+      toast.success("Đã lưu cài đặt sàn & ảnh QR!");
+      setQrFile(null);
+      await loadOverview();
+    } finally {
+      setSavingSettings(false);
+    }
+  }
+
+  if (!authenticated) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center bg-[#FAF6EF] p-4">
+        <form
+          onSubmit={handlePinLogin}
+          className="w-full max-w-sm space-y-4 rounded-3xl border border-[#E6DCCB] bg-white p-6 shadow-md"
+        >
+          <div className="flex items-center gap-3">
+            <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#2E6F40] text-white">
+              <Lock className="h-5 w-5" />
+            </span>
+            <div>
+              <h1 className="text-lg font-bold text-[#2C241E]">Quản trị Chợ Nhà Mình</h1>
+              <p className="text-xs text-[#6E6257]">Duyệt bill nạp ví & xử lý tranh chấp</p>
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="admin-pin" className="mb-1.5 block text-xs font-semibold">
+              Nhập mã PIN quản trị
+            </label>
+            <input
+              id="admin-pin"
+              type="password"
+              required
+              value={pin}
+              onChange={(e) => setPin(e.target.value)}
+              placeholder="••••"
+              className="w-full rounded-xl border border-[#DFD4C2] bg-[#FAF6EF] px-4 py-2.5 text-center text-lg tracking-widest outline-none focus:border-[#2E6F40]"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={loggingIn}
+            className="w-full rounded-xl bg-[#2E6F40] py-2.5 text-sm font-semibold text-white hover:bg-[#245832]"
+          >
+            {loggingIn ? "Đang kiểm tra..." : "Mở trang quản trị"}
+          </button>
+
+          <Link
+            href="/"
+            className="flex items-center justify-center gap-1 text-xs font-semibold text-[#5E5248] hover:text-[#2E6F40]"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" /> Quay lại sàn Chợ Nhà Mình
+          </Link>
+        </form>
+      </div>
+    );
+  }
+
+  const pendingTopupsCount =
+    overview?.topups.filter((t) => !t.isSandboxCredit && t.billStatus === "pending").length ?? 0;
+
+  return (
+    <div className="min-h-dvh bg-[#FAF6EF]">
+      <header className="border-b border-[#E6DCCB] bg-white">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
+          <div className="flex items-center gap-3">
+            <Link
+              href="/"
+              className="inline-flex items-center gap-1 rounded-xl border border-[#DFD4C2] px-3 py-1.5 text-xs font-semibold text-[#5E5248] hover:bg-[#FAF6EF]"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" /> Về sàn
+            </Link>
+            <div>
+              <h1 className="text-base font-bold text-[#2C241E]">
+                Quản trị Chợ Nhà Mình (/admin)
+              </h1>
+              <p className="text-[11px] text-[#6E6257]">
+                Chế độ:{" "}
+                {overview?.storageMode === "supabase" ? "Supabase" : "Local Fallback (.local-data/)"} ·{" "}
+                {overview?.listingsCount ?? 0} món · {overview?.allOrdersCount ?? 0} đơn
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-1.5 text-xs font-semibold text-[#B91C1C]"
+          >
+            <LogOut className="h-3.5 w-3.5" /> Khóa quản trị
+          </button>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-6xl space-y-5 px-4 py-6">
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setTab("bills")}
+            className={`inline-flex items-center gap-1.5 rounded-2xl px-4 py-2 text-xs font-bold ${
+              tab === "bills" ? "bg-[#2E6F40] text-white" : "bg-white text-[#5E5248]"
+            }`}
+          >
+            <ShieldCheck className="h-4 w-4" />
+            Duyệt bill nạp ví ({pendingTopupsCount} chờ)
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("disputes")}
+            className={`inline-flex items-center gap-1.5 rounded-2xl px-4 py-2 text-xs font-bold ${
+              tab === "disputes" ? "bg-[#2E6F40] text-white" : "bg-white text-[#5E5248]"
+            }`}
+          >
+            <AlertTriangle className="h-4 w-4" />
+            Tranh chấp & Báo cáo ({(overview?.orders.length ?? 0) + (overview?.reports.length ?? 0)})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("settings")}
+            className={`inline-flex items-center gap-1.5 rounded-2xl px-4 py-2 text-xs font-bold ${
+              tab === "settings" ? "bg-[#2E6F40] text-white" : "bg-white text-[#5E5248]"
+            }`}
+          >
+            <Settings className="h-4 w-4" />
+            Cài đặt sàn & Ảnh QR
+          </button>
+        </div>
+
+        {/* Tab 1: Duyệt bill nạp ví (kế thừa từ tratienchotoi, bucket payment-proofs riêng tư) */}
+        {tab === "bills" ? (
+          <section className="space-y-3">
+            {!overview || overview.topups.length === 0 ? (
+              <div className="rounded-3xl border border-[#E6DCCB] bg-white p-8 text-center text-sm text-[#6E6257]">
+                Chưa có phiếu nạp ví nào.
+              </div>
+            ) : (
+              overview.topups.map((t) => (
+                <article
+                  key={t.id}
+                  className="flex flex-col justify-between gap-4 rounded-3xl border border-[#E6DCCB] bg-white p-5 md:flex-row md:items-center"
+                >
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-base font-bold text-[#B45309] tabular-nums">
+                        +{formatVND(t.amount)}
+                      </span>
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                          t.billStatus === "manual_verified"
+                            ? "bg-[#E8F2EA] text-[#2E6F40]"
+                            : t.billStatus === "needs_review"
+                              ? "bg-[#FEF2F2] text-[#B91C1C]"
+                              : "bg-[#FEF3C7] text-[#B45309]"
+                        }`}
+                      >
+                        {t.billStatus === "manual_verified"
+                          ? "Đã duyệt cộng ví"
+                          : t.billStatus === "needs_review"
+                            ? "Cần kiểm tra lại"
+                            : "Chờ duyệt bill"}
+                      </span>
+                      {t.isSandboxCredit ? (
+                        <span className="rounded-full bg-[#FAF6EF] px-2 py-0.5 text-[11px] font-semibold text-[#6E6257]">
+                          Nạp thử (Mô phỏng)
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="text-xs text-[#2C241E]">
+                      Người nạp: <strong>{t.profileName}</strong> ·{" "}
+                      {formatDateTimeVN(t.createdAt)}
+                    </div>
+                    {t.billNote ? (
+                      <div className="text-xs text-[#5E5248]">Ghi chú: {t.billNote}</div>
+                    ) : null}
+                  </div>
+
+                  {!t.isSandboxCredit ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {t.proofImagePath ? (
+                        <button
+                          type="button"
+                          onClick={() => setProofPreviewId(t.id)}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-[#2E6F40] bg-white px-3 py-2 text-xs font-semibold text-[#2E6F40]"
+                        >
+                          <Eye className="h-4 w-4" />
+                          Xem ảnh bill (riêng tư)
+                        </button>
+                      ) : null}
+
+                      <input
+                        type="text"
+                        value={billNotes[t.id] ?? t.billNote}
+                        onChange={(e) =>
+                          setBillNotes((prev) => ({ ...prev, [t.id]: e.target.value }))
+                        }
+                        placeholder="Ghi chú duyệt..."
+                        className="rounded-xl border border-[#DFD4C2] bg-[#FAF6EF] px-3 py-1.5 text-xs"
+                      />
+
+                      {t.billStatus !== "manual_verified" ? (
+                        <button
+                          type="button"
+                          onClick={() => handleReviewBill(t.id, "manual_verified")}
+                          className="inline-flex items-center gap-1 rounded-xl bg-[#2E6F40] px-3.5 py-2 text-xs font-semibold text-white"
+                        >
+                          <CheckCircle2 className="h-4 w-4" />
+                          Duyệt cộng ví
+                        </button>
+                      ) : null}
+
+                      {t.billStatus !== "needs_review" ? (
+                        <button
+                          type="button"
+                          onClick={() => handleReviewBill(t.id, "needs_review")}
+                          className="rounded-xl border border-[#DC2626] bg-[#FEF2F2] px-3 py-2 text-xs font-semibold text-[#B91C1C]"
+                        >
+                          Cần kiểm tra
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </article>
+              ))
+            )}
+          </section>
+        ) : null}
+
+        {/* Tab 2: Tranh chấp, Hoàn trả & Báo cáo */}
+        {tab === "disputes" ? (
+          <section className="space-y-5">
+            <div className="space-y-3">
+              <h2 className="text-base font-bold text-[#2C241E]">
+                Đơn tranh chấp / Yêu cầu hoàn trả ({overview?.orders.length ?? 0})
+              </h2>
+              {overview?.orders.length === 0 ? (
+                <p className="rounded-2xl bg-white p-5 text-xs text-[#6E6257]">
+                  Không có đơn hàng nào đang tranh chấp hoặc chờ xử lý trả hàng.
+                </p>
+              ) : (
+                overview?.orders.map((o) => (
+                  <article
+                    key={o.id}
+                    className="space-y-3 rounded-3xl border border-[#E6DCCB] bg-white p-5 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <strong className="text-sm text-[#2C241E]">
+                          {o.orderCode} · {o.productSnapshots.map((s) => s.title).join(", ")}
+                        </strong>
+                        <div className="text-[#5E5248]">
+                          Mua: {o.buyerName} · Bán: {o.sellerName} · Số tiền:{" "}
+                          <strong className="tabular-nums">{formatVND(o.amount)}</strong>
+                        </div>
+                      </div>
+                      <span className="rounded-full bg-[#FEF3C7] px-3 py-1 font-bold text-[#B45309]">
+                        {o.status}
+                      </span>
+                    </div>
+
+                    {o.dispute ? (
+                      <div className="rounded-xl bg-[#FEF2F2] p-3 text-[#8A3B1E]">
+                        Lý do tranh chấp: {o.dispute.reason}
+                      </div>
+                    ) : null}
+                    {o.returnRequest ? (
+                      <div className="rounded-xl bg-[#FFF7ED] p-3 text-[#8A3B1E]">
+                        Lý do trả hàng: {o.returnRequest.reason} ({o.returnRequest.status})
+                      </div>
+                    ) : null}
+
+                    <div className="flex flex-wrap gap-2">
+                      {o.status === "return_requested" ? (
+                        <button
+                          type="button"
+                          onClick={() => handleOrderAction(o.id, { action: "approve_return" })}
+                          className="rounded-xl bg-[#2E6F40] px-3.5 py-2 font-semibold text-white"
+                        >
+                          Duyệt yêu cầu trả hàng
+                        </button>
+                      ) : null}
+
+                      {o.status === "return_in_transit" ? (
+                        <button
+                          type="button"
+                          onClick={() => handleOrderAction(o.id, { action: "confirm_return" })}
+                          className="rounded-xl bg-[#2E6F40] px-3.5 py-2 font-semibold text-white"
+                        >
+                          Xác nhận đã nhận hàng trả & Hoàn tiền
+                        </button>
+                      ) : null}
+
+                      {o.status === "disputed" ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleOrderAction(o.id, {
+                                action: "resolve_dispute",
+                                outcome: "complete",
+                              })
+                            }
+                            className="rounded-xl border border-[#2E6F40] bg-white px-3.5 py-2 font-semibold text-[#2E6F40]"
+                          >
+                            Mở lại chờ người mua tự xác nhận
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleOrderAction(o.id, {
+                                action: "resolve_dispute",
+                                outcome: "refund",
+                              })
+                            }
+                            className="rounded-xl bg-[#B45309] px-3.5 py-2 font-semibold text-white"
+                          >
+                            Duyệt hoàn tiền theo quy trình trả hàng
+                          </button>
+                        </>
+                      ) : null}
+
+                      {["disputed", "return_requested"].includes(o.status) ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="text"
+                            value={exceptionReasons[o.id] ?? ""}
+                            onChange={(e) =>
+                              setExceptionReasons((prev) => ({
+                                ...prev,
+                                [o.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="Lý do ngoại lệ không cần trả hàng..."
+                            className="rounded-xl border border-[#DFD4C2] bg-[#FAF6EF] px-3 py-1.5"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleOrderAction(o.id, {
+                                action: "resolve_dispute",
+                                outcome: "refund",
+                                returnRequired: false,
+                                reason: exceptionReasons[o.id] ?? "",
+                              })
+                            }
+                            className="rounded-xl border border-[#DC2626] bg-[#FEF2F2] px-3 py-1.5 font-semibold text-[#B91C1C]"
+                          >
+                            Ngoại lệ hoàn tiền ngay
+                          </button>
+                        </div>
+                      ) : null}
+                    </div>
+                  </article>
+                ))
+              )}
+            </div>
+
+            <div className="space-y-3">
+              <h2 className="text-base font-bold text-[#2C241E]">
+                Báo cáo từ người dùng ({overview?.reports.length ?? 0})
+              </h2>
+              {overview?.reports.length === 0 ? (
+                <p className="rounded-2xl bg-white p-5 text-xs text-[#6E6257]">
+                  Chưa có báo cáo nào.
+                </p>
+              ) : (
+                overview?.reports.map((r) => (
+                  <div
+                    key={r.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E6DCCB] bg-white p-4 text-xs"
+                  >
+                    <div>
+                      <div className="font-bold text-[#2C241E]">
+                        [{r.kind === "product" ? "Món hàng" : "Tài khoản"}] {r.targetLabel}
+                      </div>
+                      <div className="text-[#5E5248]">
+                        {r.reporterName}: {r.reason}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="rounded-full bg-[#FAF6EF] px-2.5 py-1 font-semibold">
+                        {r.status}
+                      </span>
+                      {r.status === "open" ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleReportStatus(r.id, "reviewed")}
+                            className="rounded-xl bg-[#2E6F40] px-3 py-1.5 font-semibold text-white"
+                          >
+                            Đã xem xét
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleReportStatus(r.id, "dismissed")}
+                            className="rounded-xl border border-[#DFD4C2] px-3 py-1.5 font-semibold"
+                          >
+                            Bỏ qua
+                          </button>
+                        </>
+                      ) : null}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
+        ) : null}
+
+        {/* Tab 3: Cài đặt sàn & Upload QR tĩnh */}
+        {tab === "settings" ? (
+          <form
+            onSubmit={handleSaveSettings}
+            className="grid grid-cols-1 gap-5 rounded-3xl border border-[#E6DCCB] bg-white p-6 md:grid-cols-2"
+          >
+            <div className="space-y-4">
+              <h2 className="text-base font-bold text-[#2C241E]">Thông tin sàn & Tài khoản QR</h2>
+              <div>
+                <label htmlFor="set-shop" className="mb-1 block text-xs font-semibold">
+                  Tên sàn
+                </label>
+                <input
+                  id="set-shop"
+                  type="text"
+                  value={shopName}
+                  onChange={(e) => setShopName(e.target.value)}
+                  className="w-full rounded-xl border border-[#DFD4C2] bg-[#FAF6EF] px-3.5 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label htmlFor="set-bank" className="mb-1 block text-xs font-semibold">
+                  Ngân hàng nhận nạp ví
+                </label>
+                <input
+                  id="set-bank"
+                  type="text"
+                  value={bankName}
+                  onChange={(e) => setBankName(e.target.value)}
+                  className="w-full rounded-xl border border-[#DFD4C2] bg-[#FAF6EF] px-3.5 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label htmlFor="set-acc" className="mb-1 block text-xs font-semibold">
+                  Số tài khoản
+                </label>
+                <input
+                  id="set-acc"
+                  type="text"
+                  value={bankAccountNumber}
+                  onChange={(e) => setBankAccountNumber(e.target.value)}
+                  className="w-full rounded-xl border border-[#DFD4C2] bg-[#FAF6EF] px-3.5 py-2 font-mono text-sm"
+                />
+              </div>
+              <div>
+                <label htmlFor="set-holder" className="mb-1 block text-xs font-semibold">
+                  Tên chủ tài khoản
+                </label>
+                <input
+                  id="set-holder"
+                  type="text"
+                  value={bankAccountName}
+                  onChange={(e) => setBankAccountName(e.target.value)}
+                  className="w-full rounded-xl border border-[#DFD4C2] bg-[#FAF6EF] px-3.5 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label htmlFor="set-ann" className="mb-1 block text-xs font-semibold">
+                  Thông báo đầu sàn
+                </label>
+                <textarea
+                  id="set-ann"
+                  rows={2}
+                  value={announcement}
+                  onChange={(e) => setAnnouncement(e.target.value)}
+                  className="w-full rounded-xl border border-[#DFD4C2] bg-[#FAF6EF] px-3.5 py-2 text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-col justify-between space-y-4">
+              <div className="space-y-3">
+                <h2 className="text-base font-bold text-[#2C241E]">Ảnh QR tĩnh nhận nạp ví</h2>
+                {overview?.settings.qrImageUrl ? (
+                  <img
+                    src={overview.settings.qrImageUrl}
+                    alt="QR tĩnh hiện tại"
+                    className="max-h-56 rounded-2xl border border-[#EFE7DA] bg-[#FAF6EF] p-2 object-contain"
+                  />
+                ) : (
+                  <div className="rounded-2xl border border-dashed border-[#D8CBB8] bg-[#FAF6EF] p-6 text-center text-xs text-[#6E6257]">
+                    Chưa upload ảnh QR tĩnh.
+                  </div>
+                )}
+
+                <label className="flex cursor-pointer items-center justify-center gap-2 rounded-2xl border border-dashed border-[#CBBBA3] bg-[#FAF6EF] px-4 py-3 text-xs font-semibold">
+                  <ImagePlus className="h-4 w-4 text-[#2E6F40]" />
+                  <span>{qrFile ? qrFile.name : "Tải ảnh QR mới (tự động nén WebP)"}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleQrSelect}
+                    className="sr-only"
+                  />
+                </label>
+              </div>
+
+              <button
+                type="submit"
+                disabled={savingSettings}
+                className="rounded-xl bg-[#2E6F40] px-5 py-3 text-sm font-semibold text-white hover:bg-[#245832]"
+              >
+                {savingSettings ? "Đang lưu..." : "Lưu cài đặt & QR"}
+              </button>
+            </div>
+          </form>
+        ) : null}
+      </main>
+
+      <NativeDialog
+        open={Boolean(proofPreviewId)}
+        onClose={() => setProofPreviewId(null)}
+        titleId="proof-preview-title"
+        title="Ảnh bill chuyển khoản (Bucket riêng tư)"
+        subtitle="Chỉ hiển thị qua API Route có xác thực PIN /admin."
+        maxWidthClass="max-w-lg"
+      >
+        {proofPreviewId ? (
+          <img
+            src={`/api/admin/topups/${proofPreviewId}/proof`}
+            alt="Ảnh chứng từ nạp ví"
+            className="max-h-[70dvh] w-full rounded-2xl border border-[#EFE7DA] object-contain"
+          />
+        ) : null}
+      </NativeDialog>
+    </div>
+  );
+}
