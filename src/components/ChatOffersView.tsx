@@ -34,7 +34,9 @@ interface ChatOffersViewProps {
   virtualPartners: Profile[];
   sandboxMode: boolean;
   selectedTarget: ActiveChatTarget | null;
+  unreadThreadKeys?: Set<string>;
   onSelectTarget: (target: ActiveChatTarget) => void;
+  onMarkThreadRead?: (threadKey: string) => void;
   onRequireLogin: () => void;
   onRefresh: () => Promise<void>;
   onGoOrders: () => void;
@@ -51,7 +53,9 @@ export function ChatOffersView({
   virtualPartners,
   sandboxMode,
   selectedTarget,
+  unreadThreadKeys,
   onSelectTarget,
+  onMarkThreadRead,
   onRequireLogin,
   onRefresh,
   onGoOrders,
@@ -168,6 +172,14 @@ export function ChatOffersView({
       onSelectTarget(threads[0].target);
     }
   }, [selectedTarget, threads, onSelectTarget]);
+
+  useEffect(() => {
+    if (!activeTarget || !onMarkThreadRead) return;
+    const key = `${activeTarget.kind}:${activeTarget.id}:${activeTarget.peerId}`;
+    if (unreadThreadKeys?.has(key)) {
+      onMarkThreadRead(key);
+    }
+  }, [activeTarget, unreadThreadKeys, onMarkThreadRead]);
 
   const activeListing =
     activeTarget?.kind === "listing"
@@ -478,6 +490,15 @@ export function ChatOffersView({
             <p className="text-xs text-[#71717A]">Thỏa thuận trước hoặc lưu thẳng vào đơn</p>
           )}
         </div>
+        {activeListing ? (
+          <img
+            src="/brand/empty-order.png"
+            alt=""
+            width={48}
+            height={42}
+            className="hidden h-11 w-auto shrink-0 object-contain sm:block"
+          />
+        ) : null}
       </div>
 
       {/* 3 chế độ giao nhận */}
@@ -601,12 +622,14 @@ export function ChatOffersView({
                 activeTarget?.kind === t.target.kind &&
                 activeTarget?.id === t.target.id &&
                 activeTarget?.peerId === t.target.peerId;
+              const isUnread = Boolean(unreadThreadKeys?.has(t.key));
               return (
                 <button
                   key={t.key}
                   type="button"
                   onClick={() => {
                     onSelectTarget(t.target);
+                    onMarkThreadRead?.(t.key);
                     setMobileShowThread(true);
                   }}
                   className={`flex w-full items-start gap-3 p-3.5 text-left transition ${
@@ -626,8 +649,14 @@ export function ChatOffersView({
                   )}
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-[13px] font-semibold text-[#18181B]">
-                        {t.peerLabel}
+                      <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-[13px] font-semibold text-[#18181B]">
+                        {isUnread ? (
+                          <span
+                            aria-label="Có tin chưa đọc"
+                            className="h-2 w-2 shrink-0 rounded-full bg-[#E85D2A]"
+                          />
+                        ) : null}
+                        <span className="truncate">{t.peerLabel}</span>
                       </span>
                       {t.price > 0 ? (
                         <span className="font-price shrink-0 text-xs font-bold text-[#18181B]">
@@ -636,7 +665,13 @@ export function ChatOffersView({
                       ) : null}
                     </div>
                     <p className="truncate text-xs font-medium text-[#18181B]">{t.title}</p>
-                    <p className="truncate text-xs text-[#71717A]">{t.lastMessage}</p>
+                    <p
+                      className={`truncate text-xs ${
+                        isUnread ? "font-semibold text-[#18181B]" : "text-[#71717A]"
+                      }`}
+                    >
+                      {t.lastMessage}
+                    </p>
                   </div>
                 </button>
               );

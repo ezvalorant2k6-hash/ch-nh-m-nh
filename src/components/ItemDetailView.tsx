@@ -22,6 +22,7 @@ import { AppHeader, type AppNavRoute } from "@/components/AppHeader";
 import { AuthDialog } from "@/components/AuthDialog";
 import { ListingFormDialog } from "@/components/ListingFormDialog";
 import { ListingPhoto } from "@/components/ListingPhoto";
+import { NativeDialog } from "@/components/NativeDialog";
 import type { AccountSubSection } from "@/components/ProfileListsView";
 import type { BootstrapPayload, District, Listing } from "@/types/secondhand";
 
@@ -59,6 +60,9 @@ export function ItemDetailView({ initialData, listingId }: ItemDetailViewProps) 
   );
 
   const [showStickyBar, setShowStickyBar] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [feedbackText, setFeedbackText] = useState("");
+  const [sendingFeedback, setSendingFeedback] = useState(false);
   const heroTriggerRef = useRef<HTMLDivElement>(null);
   const offerSectionRef = useRef<HTMLElement>(null);
   const conditionPopoverId = useId();
@@ -96,6 +100,14 @@ export function ItemDetailView({ initialData, listingId }: ItemDetailViewProps) 
   }, [listing?.id]);
 
   const photos = useMemo(() => (listing ? resolveListingImages(listing) : []), [listing]);
+  const bentoSideIndices = useMemo(
+    () =>
+      photos
+        .map((_, idx) => idx)
+        .filter((idx) => idx !== activePhotoIndex)
+        .slice(0, 2),
+    [photos, activePhotoIndex]
+  );
 
   const sameSellerAvailable = useMemo(() => {
     if (!listing) return [];
@@ -341,6 +353,55 @@ export function ItemDetailView({ initialData, listingId }: ItemDetailViewProps) 
     }
   }
 
+  function handleQuickFeedbackClick() {
+    if (data.feedbackFormUrl) {
+      const sep = data.feedbackFormUrl.includes("?") ? "&" : "?";
+      const screenLabel = encodeURIComponent(`item:${listingId}`);
+      const userLabel = encodeURIComponent(data.currentUser?.id ?? "guest");
+      window.open(
+        `${data.feedbackFormUrl}${sep}screen=${screenLabel}&user=${userLabel}`,
+        "_blank",
+        "noopener,noreferrer"
+      );
+      return;
+    }
+    setFeedbackOpen(true);
+  }
+
+  async function handleSubmitFeedback(e: React.FormEvent) {
+    e.preventDefault();
+    const clean = feedbackText.trim();
+    if (clean.length < 5) {
+      toast.error("Vui lòng nhập nội dung góp ý ít nhất 5 ký tự.");
+      return;
+    }
+    setSendingFeedback(true);
+    try {
+      if (data.currentUser) {
+        const res = await fetch("/api/reports", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            kind: "user",
+            targetId: `feedback-item-${listingId}`,
+            reason: `[Góp ý trang chi tiết ${listingId}] ${clean}`,
+          }),
+        });
+        if (!res.ok) {
+          toast.error("Không gửi được góp ý lúc này.");
+          return;
+        }
+      }
+      toast.success("Cảm ơn bạn đã góp ý cho Sạp đồ Si!");
+      setFeedbackText("");
+      setFeedbackOpen(false);
+    } catch {
+      toast.error("Lỗi kết nối khi gửi góp ý.");
+    } finally {
+      setSendingFeedback(false);
+    }
+  }
+
   const pendingOrdersCount = data.orders.filter(
     (o) => !["completed", "cancelled", "refunded"].includes(o.status)
   ).length;
@@ -515,7 +576,22 @@ export function ItemDetailView({ initialData, listingId }: ItemDetailViewProps) 
             {/* Mobile Carousel Vuốt ngang */}
             <div className="relative overflow-hidden rounded-lg bg-[#F6F4EF] lg:hidden">
               {photos.length > 0 ? (
-                <div className="no-scrollbar flex snap-x snap-mandatory overflow-x-auto">
+                <div
+                  onScroll={(e) => {
+                    const el = e.currentTarget;
+                    if (el.clientWidth > 0) {
+                      const nextIdx = Math.round(el.scrollLeft / el.clientWidth);
+                      if (
+                        nextIdx >= 0 &&
+                        nextIdx < photos.length &&
+                        nextIdx !== activePhotoIndex
+                      ) {
+                        setActivePhotoIndex(nextIdx);
+                      }
+                    }
+                  }}
+                  className="no-scrollbar flex snap-x snap-mandatory overflow-x-auto"
+                >
                   {photos.map((src, i) => (
                     <div key={`${src}-${i}`} className="aspect-square w-full shrink-0 snap-center">
                       <img
@@ -542,12 +618,12 @@ export function ItemDetailView({ initialData, listingId }: ItemDetailViewProps) 
               )}
               {photos.length > 1 ? (
                 <span className="pointer-events-none absolute right-3 bottom-3 rounded-md bg-[#18181B]/75 px-2 py-0.5 text-xs font-medium text-white tabular-nums">
-                  {photos.length} ảnh
+                  {activePhotoIndex + 1}/{photos.length}
                 </span>
               ) : null}
             </div>
 
-            {/* Desktop Bento / Clean Photo Frame */}
+            {/* Desktop Bento (1 lớn + 2 nhỏ) / Clean Photo Frame */}
             <div className="hidden lg:block">
               {photos.length >= 3 ? (
                 <div className="grid grid-cols-12 gap-2.5">
@@ -563,24 +639,23 @@ export function ItemDetailView({ initialData, listingId }: ItemDetailViewProps) 
                     </span>
                   </div>
                   <div className="col-span-4 flex flex-col gap-2.5">
-                    {photos.slice(0, 3).map((src, idx) => (
-                      <button
-                        key={`${src}-${idx}`}
-                        type="button"
-                        onClick={() => setActivePhotoIndex(idx)}
-                        className={`relative flex-1 overflow-hidden rounded-lg bg-[#F6F4EF] transition ${
-                          activePhotoIndex === idx
-                            ? "ring-2 ring-[#18181B]"
-                            : "border border-[#E7E5E4] opacity-85 hover:opacity-100"
-                        }`}
-                      >
-                        <img
-                          src={src}
-                          alt={`${listing.title} - góc ${idx + 1}`}
-                          className="h-full w-full object-cover"
-                        />
-                      </button>
-                    ))}
+                    {bentoSideIndices.map((idx) => {
+                      const src = photos[idx];
+                      return (
+                        <button
+                          key={`${src}-${idx}`}
+                          type="button"
+                          onClick={() => setActivePhotoIndex(idx)}
+                          className="relative flex-1 overflow-hidden rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] opacity-90 transition hover:border-[#18181B] hover:opacity-100"
+                        >
+                          <img
+                            src={src}
+                            alt={`${listing.title} - góc ${idx + 1}`}
+                            className="h-full w-full object-cover"
+                          />
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               ) : (
@@ -960,8 +1035,9 @@ export function ItemDetailView({ initialData, listingId }: ItemDetailViewProps) 
 
                   <p className="text-xs leading-relaxed text-[#71717A]">
                     Không khóa tiền ngay khi gửi. Chỉ giữ tiền khi người bán bấm nhận đề nghị
-                    (nếu ví chưa đủ, bạn có <strong>1 giờ</strong> để nạp thêm). Tiền được bảo vệ
-                    đến khi bạn xác nhận đã nhận và kiểm tra món.
+                    (nếu ví chưa đủ, bạn có <strong>1 giờ</strong> để nạp thêm). Hệ thống tự động
+                    hủy các đề nghị khác nếu số dư không đủ. Tiền được bảo vệ đến khi bạn xác nhận
+                    đã nhận và kiểm tra món.
                   </p>
 
                   {topupNotice ? (
@@ -1057,6 +1133,19 @@ export function ItemDetailView({ initialData, listingId }: ItemDetailViewProps) 
         ) : null}
       </main>
 
+      {/* Chân trang gọn + Góp ý nhanh */}
+      <footer className="mx-auto mt-4 flex w-full max-w-7xl flex-wrap items-center justify-between gap-2 border-t border-[#E7E5E4] px-4 py-4 text-xs text-[#71717A] md:px-6">
+        <span>Sạp đồ Si · Đồ cũ quanh 6 quận Hà Nội</span>
+        <button
+          type="button"
+          onClick={handleQuickFeedbackClick}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-3 py-1.5 font-medium text-[#18181B] transition hover:bg-[#F6F4EF]"
+        >
+          <Flag className="h-3.5 w-3.5 text-[#E85D2A]" />
+          Góp ý nhanh
+        </button>
+      </footer>
+
       {/* Thanh hành động ghim đáy trên Mobile */}
       {!isOwn && listing.status === "available" ? (
         <div className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-2 gap-2.5 border-t border-[#E7E5E4] bg-[#FFFFFF] px-4 pt-2.5 pb-[calc(0.65rem+env(safe-area-inset-bottom))] lg:hidden">
@@ -1093,6 +1182,49 @@ export function ItemDetailView({ initialData, listingId }: ItemDetailViewProps) 
         onClose={() => setCreateOpen(false)}
         onSaved={refreshData}
       />
+
+      <NativeDialog
+        open={feedbackOpen}
+        onClose={() => setFeedbackOpen(false)}
+        titleId="item-feedback-quick-title"
+        title="Góp ý nhanh cho Sạp đồ Si"
+        subtitle="Chia sẻ điều bạn thấy chưa tiện hoặc lỗi vừa gặp."
+        maxWidthClass="max-w-md"
+      >
+        <form onSubmit={handleSubmitFeedback} className="space-y-4">
+          <div>
+            <label htmlFor="item-quick-fb" className="mb-1.5 block text-xs font-semibold text-[#18181B]">
+              Nội dung góp ý (món đang xem: {listing.title})
+            </label>
+            <textarea
+              id="item-quick-fb"
+              required
+              minLength={5}
+              rows={4}
+              value={feedbackText}
+              onChange={(e) => setFeedbackText(e.target.value)}
+              placeholder="Ví dụ: Ảnh xem trước chưa rõ, nút gửi đề nghị trên máy mình..."
+              className="w-full rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] px-3.5 py-2.5 text-sm text-[#18181B] outline-none focus:border-[#18181B] focus:bg-[#FFFFFF]"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setFeedbackOpen(false)}
+              className="rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-4 py-2 text-xs font-semibold text-[#18181B]"
+            >
+              Đóng
+            </button>
+            <button
+              type="submit"
+              disabled={sendingFeedback}
+              className="rounded-lg bg-[#E85D2A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#CF4B19] disabled:opacity-60"
+            >
+              {sendingFeedback ? "Đang gửi..." : "Gửi góp ý"}
+            </button>
+          </div>
+        </form>
+      </NativeDialog>
     </div>
   );
 }

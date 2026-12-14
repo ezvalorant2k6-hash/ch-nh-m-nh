@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Flag } from "lucide-react";
 import { toast } from "sonner";
 import { AppHeader, type AppNavRoute } from "@/components/AppHeader";
@@ -41,6 +41,7 @@ export function SecondhandApp({ initialData }: { initialData: BootstrapPayload }
   const [feedbackDialogOpen, setFeedbackDialogOpen] = useState(false);
   const [feedbackText, setFeedbackText] = useState("");
   const [sendingFeedback, setSendingFeedback] = useState(false);
+  const [chatReadMap, setChatReadMap] = useState<Record<string, number>>({});
 
   // Đồng bộ URL query khi điều hướng từ trang chi tiết /items/[id] về /
   useEffect(() => {
@@ -187,6 +188,83 @@ export function SecondhandApp({ initialData }: { initialData: BootstrapPayload }
     (o) => !["completed", "cancelled", "refunded"].includes(o.status)
   ).length;
 
+  const currentUserId = data.currentUser?.id ?? null;
+
+  useEffect(() => {
+    if (!currentUserId) {
+      setChatReadMap({});
+      return;
+    }
+    try {
+      const raw = window.localStorage.getItem(`sap_do_si_chat_reads_${currentUserId}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, number>;
+        if (parsed && typeof parsed === "object") {
+          setChatReadMap(parsed);
+          return;
+        }
+      }
+      setChatReadMap({});
+    } catch {
+      setChatReadMap({});
+    }
+  }, [currentUserId]);
+
+  const handleMarkThreadRead = useCallback(
+    (threadKey: string) => {
+      if (!currentUserId) return;
+      const now = Date.now();
+      setChatReadMap((prev) => {
+        if ((prev[threadKey] ?? 0) >= now - 1000) return prev;
+        const next = { ...prev, [threadKey]: now };
+        try {
+          window.localStorage.setItem(
+            `sap_do_si_chat_reads_${currentUserId}`,
+            JSON.stringify(next)
+          );
+        } catch {
+          // Bỏ qua lỗi quota localStorage
+        }
+        return next;
+      });
+    },
+    [currentUserId]
+  );
+
+  const unreadThreadKeys = useMemo(() => {
+    const keys = new Set<string>();
+    if (!currentUserId) return keys;
+
+    for (const m of data.messages) {
+      if (m.senderId === currentUserId) continue;
+      const key = m.listingId
+        ? `listing:${m.listingId}:${m.senderId}`
+        : m.wantedId
+          ? `wanted:${m.wantedId}:${m.senderId}`
+          : null;
+      if (!key) continue;
+      const ts = new Date(m.createdAt).getTime();
+      if (ts > (chatReadMap[key] ?? 0)) {
+        keys.add(key);
+      }
+    }
+
+    for (const o of data.offers) {
+      const needsMyAction =
+        (o.status === "pending" && o.sellerId === currentUserId) ||
+        (o.status === "countered" && o.buyerId === currentUserId);
+      if (!needsMyAction) continue;
+      const peer = o.buyerId === currentUserId ? o.sellerId : o.buyerId;
+      const key = `listing:${o.primaryListingId}:${peer}`;
+      const ts = new Date(o.updatedAt).getTime();
+      if (ts > (chatReadMap[key] ?? 0)) {
+        keys.add(key);
+      }
+    }
+
+    return keys;
+  }, [currentUserId, data.messages, data.offers, chatReadMap]);
+
   return (
     <div className="flex min-h-dvh flex-col bg-[#FFFFFF] pb-20 lg:pb-0">
       <AppHeader
@@ -198,6 +276,7 @@ export function SecondhandApp({ initialData }: { initialData: BootstrapPayload }
         searchQuery={searchQuery}
         selectedDistrict={selectedDistrict}
         pendingOrdersCount={pendingOrdersCount}
+        unreadChatCount={unreadThreadKeys.size}
         onSearchChange={handleHeaderSearchChange}
         onDistrictChange={handleHeaderDistrictChange}
         onNavigate={handleNavigate}
@@ -243,7 +322,9 @@ export function SecondhandApp({ initialData }: { initialData: BootstrapPayload }
             virtualPartners={data.virtualPartners}
             sandboxMode={data.sandboxMode}
             selectedTarget={activeChatTarget}
+            unreadThreadKeys={unreadThreadKeys}
             onSelectTarget={setActiveChatTarget}
+            onMarkThreadRead={handleMarkThreadRead}
             onRequireLogin={() => setAuthDialogOpen(true)}
             onRefresh={refreshData}
             onGoOrders={() => setRoute("orders")}
@@ -310,6 +391,7 @@ export function SecondhandApp({ initialData }: { initialData: BootstrapPayload }
       <MobileBottomNav
         activeRoute={route}
         pendingCount={pendingOrdersCount}
+        unreadChatCount={unreadThreadKeys.size}
         onNavigate={(next) => handleNavigate(next)}
         onOpenCreateListing={handleOpenCreateListing}
       />

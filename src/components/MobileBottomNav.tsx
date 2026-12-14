@@ -6,6 +6,7 @@ import type { AppNavRoute } from "@/components/AppHeader";
 interface MobileBottomNavProps {
   activeRoute: AppNavRoute;
   pendingCount?: number;
+  unreadChatCount?: number;
   onNavigate: (route: AppNavRoute) => void;
   onOpenCreateListing: () => void;
 }
@@ -13,6 +14,7 @@ interface MobileBottomNavProps {
 export function MobileBottomNav({
   activeRoute,
   pendingCount = 0,
+  unreadChatCount = 0,
   onNavigate,
   onOpenCreateListing,
 }: MobileBottomNavProps) {
@@ -60,12 +62,17 @@ export function MobileBottomNav({
       <button
         type="button"
         onClick={() => onNavigate("chat")}
-        className={`flex flex-col items-center justify-center gap-0.5 py-1 text-[11px] font-medium ${
+        className={`relative flex flex-col items-center justify-center gap-0.5 py-1 text-[11px] font-medium ${
           activeRoute === "chat" ? "font-semibold text-[#E85D2A]" : "text-[#71717A]"
         }`}
       >
         <MessageCircle className="h-5 w-5 shrink-0" strokeWidth={1.75} />
         <span>Tin nhắn</span>
+        {unreadChatCount > 0 ? (
+          <span className="absolute top-0.5 right-3 rounded-md bg-[#E85D2A] px-1 text-[9px] font-bold text-white tabular-nums">
+            {unreadChatCount}
+          </span>
+        ) : null}
       </button>
 
       <button

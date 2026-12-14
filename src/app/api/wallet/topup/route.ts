@@ -26,7 +26,7 @@ export async function POST(req: NextRequest) {
       if (!sandbox) {
         const file = form.get("proofImage");
         if (!(file instanceof File) || file.size === 0) {
-          return jsonError("Vui lòng tải ảnh bill chuyển khoản (đã nén WebP).");
+          return jsonError("Vui lòng tải ảnh biên lai chuyển khoản.");
         }
         if (file.size > 4 * 1024 * 1024) {
           return jsonError("Ảnh bill cần nhỏ hơn 4MB.");

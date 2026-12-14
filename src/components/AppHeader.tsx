@@ -89,24 +89,44 @@ export function AppHeader({
   return (
     <header className="sticky top-0 z-30 border-b border-[#E7E5E4] bg-[#FFFFFF]">
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2.5 px-4 py-2.5 md:h-16 md:flex-nowrap md:gap-4 md:px-6 md:py-0">
-        {/* Trái: Logo + Sạp đồ Si + Bộ chọn quận */}
-        <div className="flex shrink-0 items-center gap-2.5 sm:gap-3.5">
+        {/* Trái: Logo + Sạp đồ Si + Bộ chọn quận (trên cả Mobile Hàng 1 & Desktop) */}
+        <div className="flex min-w-0 shrink-0 items-center gap-2 sm:gap-3.5">
           <button
             type="button"
             onClick={() => onNavigate("browse")}
-            className="flex shrink-0 items-center gap-2 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#18181B]"
+            className="flex shrink-0 items-center gap-1.5 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#18181B] sm:gap-2"
           >
             <img
               src="/brand/logo-mark.svg"
               alt="Logo Sạp đồ Si"
               width={28}
               height={28}
-              className="h-7 w-7 shrink-0 object-contain"
+              className="h-6 w-6 shrink-0 object-contain sm:h-7 sm:w-7"
             />
-            <span className="font-brand text-[20px] font-bold tracking-[-0.4px] text-[#18181B]">
+            <span className="font-brand text-[17px] font-bold tracking-[-0.4px] text-[#18181B] sm:text-[20px]">
               {shopName || "Sạp đồ Si"}
             </span>
           </button>
+
+          <div className="relative flex items-center sm:hidden">
+            <MapPin
+              aria-hidden="true"
+              className="pointer-events-none absolute left-2 h-3 w-3 text-[#18181B]"
+            />
+            <select
+              aria-label="Chọn quận Hà Nội"
+              value={selectedDistrict}
+              onChange={(e) => onDistrictChange(e.target.value as District | "ALL")}
+              className="h-8 max-w-[106px] cursor-pointer truncate rounded-lg border border-transparent bg-[#F6F4EF] pr-1.5 pl-6 text-xs font-medium text-[#18181B] outline-none focus:border-[#18181B]"
+            >
+              <option value="ALL">6 quận</option>
+              {DISTRICTS.map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
+          </div>
 
           <div className="relative hidden items-center sm:flex">
             <MapPin
@@ -129,9 +149,9 @@ export function AppHeader({
           </div>
         </div>
 
-        {/* Giữa: Ô tìm kiếm chính + Bộ chọn quận gọn trên mobile */}
-        <search className="order-3 flex w-full items-center gap-2 md:order-2 md:max-w-md lg:max-w-lg">
-          <div className="relative flex-1">
+        {/* Giữa: Ô tìm kiếm chính full-width trên Mobile (Hàng 2) */}
+        <search className="order-3 flex w-full items-center md:order-2 md:max-w-md lg:max-w-lg">
+          <div className="relative w-full">
             <Search
               aria-hidden="true"
               className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#71717A]"
@@ -154,26 +174,6 @@ export function AppHeader({
                 <X className="h-3.5 w-3.5" />
               </button>
             ) : null}
-          </div>
-
-          <div className="relative shrink-0 sm:hidden">
-            <MapPin
-              aria-hidden="true"
-              className="pointer-events-none absolute top-1/2 left-2 h-3.5 w-3.5 -translate-y-1/2 text-[#18181B]"
-            />
-            <select
-              aria-label="Chọn quận"
-              value={selectedDistrict}
-              onChange={(e) => onDistrictChange(e.target.value as District | "ALL")}
-              className="h-10 rounded-lg border border-transparent bg-[#F6F4EF] pr-2 pl-6 text-xs font-medium text-[#18181B] outline-none focus:border-[#18181B]"
-            >
-              <option value="ALL">6 quận</option>
-              {DISTRICTS.map((d) => (
-                <option key={d} value={d}>
-                  {d}
-                </option>
-              ))}
-            </select>
           </div>
         </search>
 

@@ -167,10 +167,13 @@ export function BrowseView({
       </div>
 
       {/* Dải tin cậy 1 dòng trên #F6F4EF */}
-      <div className="flex min-h-[44px] flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] px-4 py-2 text-[13px] text-[#18181B]">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <div className="flex min-h-[40px] items-center justify-between gap-2 rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] px-3 py-2 text-[12px] text-[#18181B] sm:min-h-[44px] sm:px-4 sm:text-[13px]">
+        <div className="flex min-w-0 items-center gap-2">
           <ShieldCheck className="h-4 w-4 shrink-0 text-[#18181B]" strokeWidth={1.75} />
-          <span>
+          <span className="truncate sm:hidden">
+            Giữ tiền khi chốt · Phí bảo vệ 0đ (Beta)
+          </span>
+          <span className="hidden sm:inline">
             Giao dịch quanh khu · Chỉ giữ tiền khi người bán nhận đề nghị · Phí bảo vệ 0đ (Beta) ·{" "}
             <button
               type="button"
@@ -181,7 +184,16 @@ export function BrowseView({
             </button>
           </span>
         </div>
-        <span className="hidden text-xs text-[#71717A] sm:inline">Hà Nội · 6 quận nội thành</span>
+        <button
+          type="button"
+          onClick={onGoWanted}
+          className="shrink-0 font-semibold text-[#E85D2A] sm:hidden"
+        >
+          Cần mua →
+        </button>
+        <span className="hidden shrink-0 text-xs text-[#71717A] sm:inline">
+          Hà Nội · 6 quận nội thành
+        </span>
       </div>
 
       {/* Thanh 16 danh mục đơn sắc + nút mũi tên cuộn ngang trên desktop */}

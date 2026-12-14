@@ -1,10 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { jsonError, resolveCurrentProfile } from "@/lib/api-helpers";
+import { isSandboxModeEnabled } from "@/lib/catalog";
 import { validatePositiveVnd } from "@/lib/domain";
 import { ensureProfileWallet, mutateDatabaseState } from "@/lib/storage";
 
 export async function POST(req: NextRequest) {
   try {
+    if (!isSandboxModeEnabled()) {
+      return jsonError("Tính năng rút tiền thử đã được tắt.", 403);
+    }
+
     const body = (await req.json()) as { amount?: unknown };
     const amount = validatePositiveVnd(Number(body.amount ?? 0));
 

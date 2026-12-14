@@ -19,6 +19,26 @@ import { compressImageFile } from "@/lib/image-compress";
 import { NativeDialog } from "@/components/NativeDialog";
 import type { Order, Report, ShopSettings, WalletTopup } from "@/types/secondhand";
 
+const ADMIN_ORDER_STATUS_LABELS: Record<Order["status"], string> = {
+  awaiting_delivery: "Chờ thống nhất giao nhận",
+  ready: "Sẵn sàng giao",
+  shipped: "Đã bàn giao",
+  completed: "Hoàn tất",
+  cancelled: "Đã hủy",
+  disputed: "Đang tranh chấp",
+  needs_reconciliation: "Chờ hỗ trợ đối soát",
+  refunded: "Đã hoàn tiền",
+  return_requested: "Yêu cầu trả hàng",
+  return_approved: "Đã duyệt trả hàng",
+  return_in_transit: "Đang gửi trả hàng",
+};
+
+const ADMIN_REPORT_STATUS_LABELS: Record<Report["status"], string> = {
+  open: "Chờ xử lý",
+  reviewed: "Đã xem xét",
+  dismissed: "Đã bỏ qua",
+};
+
 interface AdminOverviewData {
   storageMode: "supabase" | "local";
   settings: ShopSettings;
@@ -311,22 +331,22 @@ export function AdminDashboard({
           </button>
         </div>
 
-        {/* Tab 1: Duyệt bill nạp ví (kế thừa từ tratienchotoi, bucket payment-proofs riêng tư) */}
+        {/* Tab 1: Duyệt bill nạp ví (ảnh chứng từ nằm ở bucket riêng tư) */}
         {tab === "bills" ? (
           <section className="space-y-3">
             {!overview || overview.topups.length === 0 ? (
-              <div className="rounded-3xl border border-[#E5E7EB] bg-white p-8 text-center text-sm text-[#6B7280]">
+              <div className="rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] p-8 text-center text-sm text-[#71717A]">
                 Chưa có phiếu nạp ví nào.
               </div>
             ) : (
               overview.topups.map((t) => (
                 <article
                   key={t.id}
-                  className="flex flex-col justify-between gap-4 rounded-3xl border border-[#E5E7EB] bg-white p-5 md:flex-row md:items-center"
+                  className="flex flex-col justify-between gap-4 rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] p-5 md:flex-row md:items-center"
                 >
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-base font-bold text-[#111827] tabular-nums">
+                      <span className="font-price text-base font-bold text-[#18181B]">
                         +{formatVND(t.amount)}
                       </span>
                       <span
@@ -345,17 +365,17 @@ export function AdminDashboard({
                             : "Chờ duyệt bill"}
                       </span>
                       {t.isSandboxCredit ? (
-                        <span className="rounded-full bg-[#F7F8FA] px-2 py-0.5 text-[11px] font-semibold text-[#6B7280]">
+                        <span className="rounded-md bg-[#F6F4EF] px-2 py-0.5 text-[11px] font-semibold text-[#71717A]">
                           Nạp thử (Mô phỏng)
                         </span>
                       ) : null}
                     </div>
-                    <div className="text-xs text-[#111827]">
+                    <div className="text-xs text-[#18181B]">
                       Người nạp: <strong>{t.profileName}</strong> ·{" "}
                       {formatDateTimeVN(t.createdAt)}
                     </div>
                     {t.billNote ? (
-                      <div className="text-xs text-[#374151]">Ghi chú: {t.billNote}</div>
+                      <div className="text-xs text-[#71717A]">Ghi chú: {t.billNote}</div>
                     ) : null}
                   </div>
 
@@ -379,7 +399,7 @@ export function AdminDashboard({
                           setBillNotes((prev) => ({ ...prev, [t.id]: e.target.value }))
                         }
                         placeholder="Ghi chú duyệt..."
-                        className="rounded-xl border border-[#E5E7EB] bg-[#F7F8FA] px-3 py-1.5 text-xs"
+                        className="rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] px-3 py-1.5 text-xs text-[#18181B] outline-none focus:border-[#18181B] focus:bg-[#FFFFFF]"
                       />
 
                       {t.billStatus !== "manual_verified" ? (
@@ -397,7 +417,7 @@ export function AdminDashboard({
                         <button
                           type="button"
                           onClick={() => handleReviewBill(t.id, "needs_review")}
-                          className="rounded-xl border border-[#DC2626] bg-[#FEF2F2] px-3 py-2 text-xs font-semibold text-[#B91C1C]"
+                          className="rounded-lg border border-[#BA1A1A] bg-[#FFEDE8] px-3 py-2 text-xs font-semibold text-[#BA1A1A]"
                         >
                           Cần kiểm tra
                         </button>
@@ -410,46 +430,47 @@ export function AdminDashboard({
           </section>
         ) : null}
 
-        {/* Tab 2: Tranh chấp, Hoàn trả & Báo cáo */}
+        {/* Tab 2: Đối soát, Tranh chấp, Hoàn trả & Báo cáo */}
         {tab === "disputes" ? (
           <section className="space-y-5">
             <div className="space-y-3">
-              <h2 className="text-base font-bold text-[#111827]">
-                Đơn tranh chấp / Yêu cầu hoàn trả ({overview?.orders.length ?? 0})
+              <h2 className="text-base font-bold text-[#18181B]">
+                Đơn đối soát / Tranh chấp / Hoàn trả ({overview?.orders.length ?? 0})
               </h2>
               {overview?.orders.length === 0 ? (
-                <p className="rounded-2xl bg-white p-5 text-xs text-[#6B7280]">
-                  Không có đơn hàng nào đang tranh chấp hoặc chờ xử lý trả hàng.
+                <p className="rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] p-5 text-xs text-[#71717A]">
+                  Không có đơn hàng nào đang chờ đối soát, tranh chấp hoặc xử lý trả hàng.
                 </p>
               ) : (
                 overview?.orders.map((o) => (
                   <article
                     key={o.id}
-                    className="space-y-3 rounded-3xl border border-[#E5E7EB] bg-white p-5 text-xs"
+                    className="space-y-3 rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] p-5 text-xs"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <strong className="text-sm text-[#111827]">
+                        <strong className="text-sm text-[#18181B]">
                           {o.orderCode} · {o.productSnapshots.map((s) => s.title).join(", ")}
                         </strong>
-                        <div className="text-[#374151]">
+                        <div className="text-[#71717A]">
                           Mua: {o.buyerName} · Bán: {o.sellerName} · Số tiền:{" "}
-                          <strong className="tabular-nums">{formatVND(o.amount)}</strong>
+                          <strong className="font-price text-[#18181B]">{formatVND(o.amount)}</strong>
                         </div>
                       </div>
-                      <span className="rounded-full bg-[#FEF3C7] px-3 py-1 font-bold text-[#111827]">
-                        {o.status}
+                      <span className="rounded-md bg-[#FFEDE8] px-2.5 py-1 font-semibold text-[#5D1800]">
+                        {ADMIN_ORDER_STATUS_LABELS[o.status] ?? o.status}
                       </span>
                     </div>
 
                     {o.dispute ? (
-                      <div className="rounded-xl bg-[#FEF2F2] p-3 text-[#8A3B1E]">
-                        Lý do tranh chấp: {o.dispute.reason}
+                      <div className="rounded-lg border border-[#E7E5E4] bg-[#FFEDE8] p-3 text-[#5D1800]">
+                        {o.status === "needs_reconciliation" ? "Yêu cầu đối soát: " : "Lý do tranh chấp: "}
+                        {o.dispute.reason}
                       </div>
                     ) : null}
                     {o.returnRequest ? (
-                      <div className="rounded-xl bg-[#FFF7ED] p-3 text-[#8A3B1E]">
-                        Lý do trả hàng: {o.returnRequest.reason} ({o.returnRequest.status})
+                      <div className="rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] p-3 text-[#5D1800]">
+                        Lý do trả hàng: {o.returnRequest.reason}
                       </div>
                     ) : null}
 
@@ -458,7 +479,7 @@ export function AdminDashboard({
                         <button
                           type="button"
                           onClick={() => handleOrderAction(o.id, { action: "approve_return" })}
-                          className="rounded-lg bg-[#E85D2A] px-3.5 py-2 font-semibold text-white"
+                          className="rounded-lg bg-[#E85D2A] px-3.5 py-2 font-semibold text-white hover:bg-[#CF4B19]"
                         >
                           Duyệt yêu cầu trả hàng
                         </button>
@@ -468,7 +489,7 @@ export function AdminDashboard({
                         <button
                           type="button"
                           onClick={() => handleOrderAction(o.id, { action: "confirm_return" })}
-                          className="rounded-lg bg-[#E85D2A] px-3.5 py-2 font-semibold text-white"
+                          className="rounded-lg bg-[#E85D2A] px-3.5 py-2 font-semibold text-white hover:bg-[#CF4B19]"
                         >
                           Xác nhận đã nhận hàng trả & Hoàn tiền
                         </button>
@@ -496,7 +517,7 @@ export function AdminDashboard({
                                 outcome: "refund",
                               })
                             }
-                            className="rounded-lg bg-[#18181B] px-3.5 py-2 font-semibold text-white"
+                            className="rounded-lg bg-[#18181B] px-3.5 py-2 font-semibold text-white hover:opacity-90"
                           >
                             Hoàn tiền cho người mua
                           </button>
@@ -513,7 +534,7 @@ export function AdminDashboard({
                                 outcome: "complete",
                               })
                             }
-                            className="rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-3.5 py-2 font-semibold text-[#18181B]"
+                            className="rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-3.5 py-2 font-semibold text-[#18181B] hover:bg-[#F6F4EF]"
                           >
                             Mở lại chờ người mua tự xác nhận
                           </button>
@@ -525,7 +546,7 @@ export function AdminDashboard({
                                 outcome: "refund",
                               })
                             }
-                            className="rounded-xl bg-[#111827] px-3.5 py-2 font-semibold text-white"
+                            className="rounded-lg bg-[#18181B] px-3.5 py-2 font-semibold text-white hover:opacity-90"
                           >
                             Duyệt hoàn tiền theo quy trình trả hàng
                           </button>
@@ -544,7 +565,7 @@ export function AdminDashboard({
                               }))
                             }
                             placeholder="Lý do ngoại lệ không cần trả hàng..."
-                            className="rounded-xl border border-[#E5E7EB] bg-[#F7F8FA] px-3 py-1.5"
+                            className="rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] px-3 py-1.5 text-[#18181B] outline-none focus:border-[#18181B] focus:bg-[#FFFFFF]"
                           />
                           <button
                             type="button"
@@ -556,7 +577,7 @@ export function AdminDashboard({
                                 reason: exceptionReasons[o.id] ?? "",
                               })
                             }
-                            className="rounded-xl border border-[#DC2626] bg-[#FEF2F2] px-3 py-1.5 font-semibold text-[#B91C1C]"
+                            className="rounded-lg border border-[#BA1A1A] bg-[#FFEDE8] px-3 py-1.5 font-semibold text-[#BA1A1A]"
                           >
                             Ngoại lệ hoàn tiền ngay
                           </button>
@@ -569,44 +590,44 @@ export function AdminDashboard({
             </div>
 
             <div className="space-y-3">
-              <h2 className="text-base font-bold text-[#111827]">
-                Báo cáo từ người dùng ({overview?.reports.length ?? 0})
+              <h2 className="text-base font-bold text-[#18181B]">
+                Báo cáo & Góp ý từ người dùng ({overview?.reports.length ?? 0})
               </h2>
               {overview?.reports.length === 0 ? (
-                <p className="rounded-2xl bg-white p-5 text-xs text-[#6B7280]">
+                <p className="rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] p-5 text-xs text-[#71717A]">
                   Chưa có báo cáo nào.
                 </p>
               ) : (
                 overview?.reports.map((r) => (
                   <div
                     key={r.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E5E7EB] bg-white p-4 text-xs"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] p-4 text-xs"
                   >
                     <div>
-                      <div className="font-bold text-[#111827]">
-                        [{r.kind === "product" ? "Món hàng" : "Tài khoản"}] {r.targetLabel}
+                      <div className="font-bold text-[#18181B]">
+                        [{r.kind === "product" ? "Món hàng" : "Tài khoản / Góp ý"}] {r.targetLabel}
                       </div>
-                      <div className="text-[#374151]">
+                      <div className="text-[#71717A]">
                         {r.reporterName}: {r.reason}
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className="rounded-full bg-[#F7F8FA] px-2.5 py-1 font-semibold">
-                        {r.status}
+                      <span className="rounded-md bg-[#F6F4EF] px-2.5 py-1 font-semibold text-[#18181B]">
+                        {ADMIN_REPORT_STATUS_LABELS[r.status] ?? r.status}
                       </span>
                       {r.status === "open" ? (
                         <>
                           <button
                             type="button"
                             onClick={() => handleReportStatus(r.id, "reviewed")}
-                            className="rounded-lg bg-[#E85D2A] px-3 py-1.5 font-semibold text-white"
+                            className="rounded-lg bg-[#E85D2A] px-3 py-1.5 font-semibold text-white hover:bg-[#CF4B19]"
                           >
                             Đã xem xét
                           </button>
                           <button
                             type="button"
                             onClick={() => handleReportStatus(r.id, "dismissed")}
-                            className="rounded-xl border border-[#E5E7EB] px-3 py-1.5 font-semibold"
+                            className="rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-3 py-1.5 font-semibold text-[#18181B] hover:bg-[#F6F4EF]"
                           >
                             Bỏ qua
                           </button>
@@ -624,12 +645,12 @@ export function AdminDashboard({
         {tab === "settings" ? (
           <form
             onSubmit={handleSaveSettings}
-            className="grid grid-cols-1 gap-5 rounded-3xl border border-[#E5E7EB] bg-white p-6 md:grid-cols-2"
+            className="grid grid-cols-1 gap-5 rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] p-6 md:grid-cols-2"
           >
             <div className="space-y-4">
-              <h2 className="text-base font-bold text-[#111827]">Thông tin sàn & Tài khoản QR</h2>
+              <h2 className="text-base font-bold text-[#18181B]">Thông tin sàn & Tài khoản QR</h2>
               <div>
-                <label htmlFor="set-shop" className="mb-1 block text-xs font-semibold">
+                <label htmlFor="set-shop" className="mb-1 block text-xs font-semibold text-[#18181B]">
                   Tên sàn
                 </label>
                 <input
@@ -637,11 +658,11 @@ export function AdminDashboard({
                   type="text"
                   value={shopName}
                   onChange={(e) => setShopName(e.target.value)}
-                  className="w-full rounded-xl border border-[#E5E7EB] bg-[#F7F8FA] px-3.5 py-2 text-sm"
+                  className="w-full rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] px-3.5 py-2 text-sm text-[#18181B] outline-none focus:border-[#18181B] focus:bg-[#FFFFFF]"
                 />
               </div>
               <div>
-                <label htmlFor="set-bank" className="mb-1 block text-xs font-semibold">
+                <label htmlFor="set-bank" className="mb-1 block text-xs font-semibold text-[#18181B]">
                   Ngân hàng nhận nạp ví
                 </label>
                 <input
@@ -649,11 +670,11 @@ export function AdminDashboard({
                   type="text"
                   value={bankName}
                   onChange={(e) => setBankName(e.target.value)}
-                  className="w-full rounded-xl border border-[#E5E7EB] bg-[#F7F8FA] px-3.5 py-2 text-sm"
+                  className="w-full rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] px-3.5 py-2 text-sm text-[#18181B] outline-none focus:border-[#18181B] focus:bg-[#FFFFFF]"
                 />
               </div>
               <div>
-                <label htmlFor="set-acc" className="mb-1 block text-xs font-semibold">
+                <label htmlFor="set-acc" className="mb-1 block text-xs font-semibold text-[#18181B]">
                   Số tài khoản
                 </label>
                 <input
@@ -661,11 +682,11 @@ export function AdminDashboard({
                   type="text"
                   value={bankAccountNumber}
                   onChange={(e) => setBankAccountNumber(e.target.value)}
-                  className="w-full rounded-xl border border-[#E5E7EB] bg-[#F7F8FA] px-3.5 py-2 font-mono text-sm"
+                  className="w-full rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] px-3.5 py-2 font-mono text-sm text-[#18181B] outline-none focus:border-[#18181B] focus:bg-[#FFFFFF]"
                 />
               </div>
               <div>
-                <label htmlFor="set-holder" className="mb-1 block text-xs font-semibold">
+                <label htmlFor="set-holder" className="mb-1 block text-xs font-semibold text-[#18181B]">
                   Tên chủ tài khoản
                 </label>
                 <input
@@ -673,11 +694,11 @@ export function AdminDashboard({
                   type="text"
                   value={bankAccountName}
                   onChange={(e) => setBankAccountName(e.target.value)}
-                  className="w-full rounded-xl border border-[#E5E7EB] bg-[#F7F8FA] px-3.5 py-2 text-sm"
+                  className="w-full rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] px-3.5 py-2 text-sm text-[#18181B] outline-none focus:border-[#18181B] focus:bg-[#FFFFFF]"
                 />
               </div>
               <div>
-                <label htmlFor="set-ann" className="mb-1 block text-xs font-semibold">
+                <label htmlFor="set-ann" className="mb-1 block text-xs font-semibold text-[#18181B]">
                   Thông báo đầu sàn
                 </label>
                 <textarea
@@ -685,27 +706,27 @@ export function AdminDashboard({
                   rows={2}
                   value={announcement}
                   onChange={(e) => setAnnouncement(e.target.value)}
-                  className="w-full rounded-xl border border-[#E5E7EB] bg-[#F7F8FA] px-3.5 py-2 text-sm"
+                  className="w-full rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] px-3.5 py-2 text-sm text-[#18181B] outline-none focus:border-[#18181B] focus:bg-[#FFFFFF]"
                 />
               </div>
             </div>
 
             <div className="flex flex-col justify-between space-y-4">
               <div className="space-y-3">
-                <h2 className="text-base font-bold text-[#111827]">Ảnh QR tĩnh nhận nạp ví</h2>
+                <h2 className="text-base font-bold text-[#18181B]">Ảnh QR tĩnh nhận nạp ví</h2>
                 {overview?.settings.qrImageUrl ? (
                   <img
                     src={overview.settings.qrImageUrl}
                     alt="QR tĩnh hiện tại"
-                    className="max-h-56 rounded-2xl border border-[#F3F4F6] bg-[#F7F8FA] p-2 object-contain"
+                    className="max-h-56 rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] p-2 object-contain"
                   />
                 ) : (
-                  <div className="rounded-2xl border border-dashed border-[#E5E7EB] bg-[#F7F8FA] p-6 text-center text-xs text-[#6B7280]">
+                  <div className="rounded-lg border border-dashed border-[#E7E5E4] bg-[#F6F4EF] p-6 text-center text-xs text-[#71717A]">
                     Chưa upload ảnh QR tĩnh.
                   </div>
                 )}
 
-                <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-[#A1A1AA] bg-[#F6F4EF] px-4 py-3 text-xs font-semibold text-[#18181B]">
+                <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-[#A1A1AA] bg-[#F6F4EF] px-4 py-3 text-xs font-semibold text-[#18181B] hover:border-[#18181B]">
                   <ImagePlus className="h-4 w-4 text-[#E85D2A]" />
                   <span>{qrFile ? qrFile.name : "Tải ảnh QR mới"}</span>
                   <input
@@ -741,7 +762,7 @@ export function AdminDashboard({
           <img
             src={`/api/admin/topups/${proofPreviewId}/proof`}
             alt="Ảnh chứng từ nạp ví"
-            className="max-h-[70dvh] w-full rounded-2xl border border-[#F3F4F6] object-contain"
+            className="max-h-[70dvh] w-full rounded-lg border border-[#E7E5E4] object-contain"
           />
         ) : null}
       </NativeDialog>
