@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { jsonError, resolveCurrentProfile } from "@/lib/api-helpers";
+import { isSandboxModeEnabled } from "@/lib/catalog";
 import { validatePositiveVnd } from "@/lib/domain";
 import {
   ensureProfileWallet,
@@ -40,6 +41,10 @@ export async function POST(req: NextRequest) {
       if (!sandbox) {
         return jsonError("Nạp tiền qua chuyển khoản cần gửi kèm ảnh bill.");
       }
+    }
+
+    if (sandbox && !isSandboxModeEnabled()) {
+      return jsonError("Chế độ nạp thử mô phỏng đã được tắt.", 403);
     }
 
     const amount = validatePositiveVnd(amountRaw);

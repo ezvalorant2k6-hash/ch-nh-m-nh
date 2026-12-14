@@ -1,70 +1,116 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { Bookmark, ChevronLeft, ChevronRight, MapPin, Plus, Search } from "lucide-react";
-import { CATEGORIES, CONDITIONS, DISTRICTS, ITEMS_PER_PAGE } from "@/lib/catalog";
-import { formatVND } from "@/lib/format";
+import Link from "next/link";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight, Heart, ShieldCheck } from "lucide-react";
+import {
+  CATEGORIES,
+  CONDITIONS,
+  ITEMS_PER_PAGE,
+  QUICK_SEARCH_KEYWORDS,
+  resolveListingImages,
+} from "@/lib/catalog";
+import { formatRelativeTimeVN, formatVND } from "@/lib/format";
 import { CategoryIcon } from "@/components/CategoryIcon";
+import { ListingPhoto } from "@/components/ListingPhoto";
 import type { Category, District, ItemCondition, Listing, Profile } from "@/types/secondhand";
 
 interface BrowseViewProps {
   listings: Listing[];
   savedIds: string[];
   currentUser: Profile | null;
-  onOpenListing: (listing: Listing) => void;
-  onOpenCreateListing: () => void;
+  query: string;
+  selectedDistrict: District | "ALL";
+  onQueryChange: (next: string) => void;
+  onDistrictChange: (next: District | "ALL") => void;
   onToggleSave: (listingId: string) => Promise<void>;
   onGoWanted: () => void;
+  onOpenCreateListing: () => void;
 }
+
+const PRICE_RANGES = [
+  { id: "ALL", label: "Mức giá: Mọi mức", min: null, max: null },
+  { id: "UNDER_150", label: "Dưới 150.000đ", min: null, max: 150_000 },
+  { id: "150_400", label: "150.000đ – 400.000đ", min: 150_000, max: 400_000 },
+  { id: "OVER_400", label: "Trên 400.000đ", min: 400_000, max: null },
+] as const;
 
 export function BrowseView({
   listings,
   savedIds,
   currentUser,
-  onOpenListing,
-  onOpenCreateListing,
+  query,
+  selectedDistrict,
+  onQueryChange,
+  onDistrictChange,
   onToggleSave,
   onGoWanted,
+  onOpenCreateListing,
 }: BrowseViewProps) {
-  const [query, setQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<Category | "ALL">("ALL");
-  const [selectedDistrict, setSelectedDistrict] = useState<District | "ALL">("ALL");
   const [selectedCondition, setSelectedCondition] = useState<ItemCondition | "ALL">("ALL");
-  const [minPrice, setMinPrice] = useState("");
-  const [maxPrice, setMaxPrice] = useState("");
+  const [priceRangeId, setPriceRangeId] = useState<(typeof PRICE_RANGES)[number]["id"]>("ALL");
   const [onlyAvailable, setOnlyAvailable] = useState(true);
   const [page, setPage] = useState(1);
 
-  const featured = useMemo(() => {
-    return listings.filter((l) => l.status === "available").slice(0, 4);
-  }, [listings]);
+  const catScrollerRef = useRef<HTMLDivElement>(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+
+  function updateCategoryScrollButtons() {
+    const el = catScrollerRef.current;
+    if (!el) return;
+    setCanScrollLeft(el.scrollLeft > 4);
+    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  }
+
+  useEffect(() => {
+    updateCategoryScrollButtons();
+    window.addEventListener("resize", updateCategoryScrollButtons);
+    return () => window.removeEventListener("resize", updateCategoryScrollButtons);
+  }, []);
+
+  function scrollCategories(direction: -1 | 1) {
+    const el = catScrollerRef.current;
+    if (!el) return;
+    el.scrollBy({ left: direction * 280, behavior: "smooth" });
+  }
+
+  const activeRange = PRICE_RANGES.find((r) => r.id === priceRangeId) ?? PRICE_RANGES[0];
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const min = minPrice.trim() ? Number(minPrice) : null;
-    const max = maxPrice.trim() ? Number(maxPrice) : null;
 
-    return listings.filter((item) => {
+    const matched = listings.filter((item) => {
       if (onlyAvailable && item.status !== "available") return false;
       if (selectedCategory !== "ALL" && item.category !== selectedCategory) return false;
       if (selectedDistrict !== "ALL" && item.district !== selectedDistrict) return false;
       if (selectedCondition !== "ALL" && item.condition !== selectedCondition) return false;
-      if (min !== null && Number.isFinite(min) && item.price < min) return false;
-      if (max !== null && Number.isFinite(max) && item.price > max) return false;
+      if (activeRange.min !== null && item.price < activeRange.min) return false;
+      if (activeRange.max !== null && item.price > activeRange.max) return false;
       if (q) {
-        const hay = `${item.title} ${item.description} ${item.category} ${item.district} ${item.sellerName}`.toLowerCase();
+        const hay = `${item.title} ${item.description} ${item.category} ${item.district} ${item.meetupSpot} ${item.sellerName}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
+
+    // Khi hiện cả món đã giữ/đã bán, luôn đẩy xuống cuối danh sách
+    if (!onlyAvailable) {
+      return [...matched].sort((a, b) => {
+        const rank = (s: Listing["status"]) => (s === "available" ? 0 : 1);
+        return rank(a.status) - rank(b.status);
+      });
+    }
+    return matched;
   }, [
     listings,
     onlyAvailable,
     selectedCategory,
     selectedDistrict,
     selectedCondition,
-    minPrice,
-    maxPrice,
+    activeRange.min,
+    activeRange.max,
     query,
   ]);
 
@@ -75,88 +121,101 @@ export function BrowseView({
     safePage * ITEMS_PER_PAGE
   );
 
+  const hasActiveFilters =
+    query.trim() !== "" ||
+    selectedCategory !== "ALL" ||
+    selectedDistrict !== "ALL" ||
+    selectedCondition !== "ALL" ||
+    priceRangeId !== "ALL" ||
+    !onlyAvailable;
+
   function resetFilters() {
-    setQuery("");
+    onQueryChange("");
+    onDistrictChange("ALL");
     setSelectedCategory("ALL");
-    setSelectedDistrict("ALL");
     setSelectedCondition("ALL");
-    setMinPrice("");
-    setMaxPrice("");
+    setPriceRangeId("ALL");
     setOnlyAvailable(true);
     setPage(1);
   }
 
   return (
-    <div className="space-y-6">
-      {/* Banner giới thiệu chợ nhà ấm áp & minh bạch */}
-      <section className="rounded-3xl border border-[#E6DCCB] bg-gradient-to-br from-[#FFFDF9] via-[#FAF3E6] to-[#EFF5EE] p-5 shadow-xs sm:p-6">
-        <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-          <div className="space-y-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E8F2EA] px-3 py-1 text-xs font-semibold text-[#2E6F40]">
-              Hà Nội 6 quận nội thành · Sàn 2nd hand hàng xóm
-            </span>
-            <h1 className="text-2xl font-bold tracking-tight text-[#2C241E] sm:text-3xl">
-              Đồ cũ chuyền tay, giá rõ ràng ngay từ đầu
-            </h1>
-            <p className="max-w-2xl text-sm leading-relaxed text-[#5E5248]">
-              Tiền hàng giữ trong ví trung gian đến khi người mua bấm xác nhận đã nhận và kiểm tra
-              món. Cước giao tính riêng, không ép bán nhanh.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2.5">
+    <div className="space-y-4">
+      {/* Hàng từ khóa gợi ý nhanh kiểu Karrot */}
+      <div className="no-scrollbar flex items-center gap-2 overflow-x-auto py-0.5 text-[13px]">
+        <span className="shrink-0 font-medium text-[#71717A]">Gợi ý:</span>
+        {QUICK_SEARCH_KEYWORDS.map((kw) => {
+          const isActive = query.trim().toLowerCase() === kw.toLowerCase();
+          return (
             <button
+              key={kw}
               type="button"
-              onClick={onOpenCreateListing}
-              className="inline-flex items-center gap-2 rounded-2xl bg-[#2E6F40] px-4 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-[#245832]"
+              onClick={() => {
+                onQueryChange(isActive ? "" : kw);
+                setPage(1);
+              }}
+              className={`shrink-0 rounded-md px-2.5 py-1 text-xs font-medium transition-colors duration-150 ${
+                isActive
+                  ? "bg-[#18181B] text-white"
+                  : "bg-[#F6F4EF] text-[#18181B] hover:bg-[#E7E5E4]"
+              }`}
             >
-              <Plus className="h-4 w-4" />
-              Đăng bán món cũ
+              {kw}
             </button>
+          );
+        })}
+      </div>
+
+      {/* Dải tin cậy 1 dòng trên #F6F4EF */}
+      <div className="flex min-h-[44px] flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] px-4 py-2 text-[13px] text-[#18181B]">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <ShieldCheck className="h-4 w-4 shrink-0 text-[#18181B]" strokeWidth={1.75} />
+          <span>
+            Giao dịch quanh khu · Chỉ giữ tiền khi người bán nhận đề nghị · Phí bảo vệ 0đ (Beta) ·{" "}
             <button
               type="button"
               onClick={onGoWanted}
-              className="inline-flex items-center gap-2 rounded-2xl border border-[#D8CBB8] bg-white px-4 py-3 text-sm font-semibold text-[#2C241E] transition hover:bg-[#F5EFE6]"
+              className="font-semibold text-[#18181B] underline decoration-[#E85D2A] decoration-2 underline-offset-4 hover:text-[#E85D2A]"
             >
-              Xem Bảng cần mua
+              Xem Bảng Cần mua →
             </button>
-          </div>
+          </span>
         </div>
-      </section>
+        <span className="hidden text-xs text-[#71717A] sm:inline">Hà Nội · 6 quận nội thành</span>
+      </div>
 
-      {/* Dải 16 danh mục kèm SVG minh họa */}
-      <section aria-label="16 danh mục đồ cũ">
-        <div className="mb-2.5 flex items-center justify-between">
-          <h2 className="text-base font-bold text-[#2C241E]">16 nhóm đồ quen thuộc</h2>
-          {selectedCategory !== "ALL" ? (
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedCategory("ALL");
-                setPage(1);
-              }}
-              className="text-xs font-semibold text-[#2E6F40] underline"
-            >
-              Xem tất cả danh mục
-            </button>
-          ) : null}
-        </div>
-        <div className="no-scrollbar flex gap-2.5 overflow-x-auto pb-2">
+      {/* Thanh 16 danh mục đơn sắc + nút mũi tên cuộn ngang trên desktop */}
+      <section aria-label="16 danh mục đồ cũ" className="relative flex items-center gap-2 border-b border-[#E7E5E4] pb-2">
+        {canScrollLeft ? (
+          <button
+            type="button"
+            onClick={() => scrollCategories(-1)}
+            aria-label="Cuộn danh mục sang trái"
+            className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] text-[#18181B] transition hover:bg-[#F6F4EF] sm:inline-flex"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+        ) : null}
+
+        <div
+          ref={catScrollerRef}
+          onScroll={updateCategoryScrollButtons}
+          className="no-scrollbar flex flex-1 items-center gap-5 overflow-x-auto py-1"
+        >
           <button
             type="button"
             onClick={() => {
               setSelectedCategory("ALL");
               setPage(1);
             }}
-            className={`flex shrink-0 flex-col items-center justify-center gap-1 rounded-2xl border px-3.5 py-2.5 text-xs font-semibold transition ${
+            className={`inline-flex shrink-0 items-center gap-2 border-b-2 pb-2 text-[13px] font-medium transition-colors duration-150 ${
               selectedCategory === "ALL"
-                ? "border-[#2E6F40] bg-[#E8F2EA] text-[#2E6F40]"
-                : "border-[#E6DCCB] bg-white text-[#5E5248] hover:bg-[#FAF6EF]"
+                ? "border-[#E85D2A] font-semibold text-[#E85D2A]"
+                : "border-transparent text-[#18181B] hover:border-[#E7E5E4]"
             }`}
           >
-            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[#FAF6EF] text-sm font-bold text-[#2E6F40]">
-              Tất cả
-            </span>
-            <span>Mọi nhóm</span>
+            <CategoryIcon category="ALL" size={18} active={selectedCategory === "ALL"} />
+            <span>Tất cả</span>
           </button>
 
           {CATEGORIES.map((cat) => {
@@ -169,171 +228,68 @@ export function BrowseView({
                   setSelectedCategory(cat);
                   setPage(1);
                 }}
-                className={`flex w-28 shrink-0 flex-col items-center gap-1.5 rounded-2xl border px-2 py-2.5 text-center text-xs font-semibold transition ${
+                className={`inline-flex shrink-0 items-center gap-2 border-b-2 pb-2 text-[13px] font-medium whitespace-nowrap transition-colors duration-150 ${
                   active
-                    ? "border-[#2E6F40] bg-[#E8F2EA] text-[#2E6F40]"
-                    : "border-[#E6DCCB] bg-white text-[#4A4038] hover:bg-[#FAF6EF]"
+                    ? "border-[#E85D2A] font-semibold text-[#E85D2A]"
+                    : "border-transparent text-[#18181B] hover:border-[#E7E5E4]"
                 }`}
               >
-                <CategoryIcon category={cat} size={44} />
-                <span className="line-clamp-2 leading-tight">{cat}</span>
+                <CategoryIcon category={cat} size={18} active={active} />
+                <span>{cat}</span>
               </button>
             );
           })}
         </div>
+
+        {canScrollRight ? (
+          <button
+            type="button"
+            onClick={() => scrollCategories(1)}
+            aria-label="Cuộn danh mục sang phải"
+            className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] text-[#18181B] transition hover:bg-[#F6F4EF] sm:inline-flex"
+          >
+            <ChevronRight className="h-4 w-4" />
+          </button>
+        ) : null}
       </section>
 
-      {/* Món nổi bật phía trên */}
-      {selectedCategory === "ALL" && !query && selectedDistrict === "ALL" && featured.length > 0 ? (
-        <section aria-label="Món mới đang mở bán">
-          <div className="mb-2.5 flex items-center justify-between">
-            <h2 className="text-base font-bold text-[#2C241E]">Món mới lên kệ quanh bạn</h2>
-            <span className="text-xs text-[#6E6257]">Chọn món để nhắn trả giá hoặc mua gộp</span>
-          </div>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            {featured.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => onOpenListing(item)}
-                className="group flex flex-col overflow-hidden rounded-2xl border border-[#E6DCCB] bg-white text-left transition hover:border-[#2E6F40] hover:shadow-sm"
-              >
-                <div className="flex aspect-[4/3] w-full items-center justify-center bg-[#FAF6EF] p-2">
-                  {item.imageUrl ? (
-                    <img
-                      src={item.imageUrl}
-                      alt={item.title}
-                      className="h-full w-full rounded-xl object-cover"
-                    />
-                  ) : (
-                    <CategoryIcon category={item.category} size={64} />
-                  )}
-                </div>
-                <div className="p-3">
-                  <div className="line-clamp-1 text-sm font-semibold text-[#2C241E] group-hover:text-[#2E6F40]">
-                    {item.title}
-                  </div>
-                  <div className="mt-1 flex items-center justify-between gap-1">
-                    <span className="text-sm font-bold text-[#B45309] tabular-nums">
-                      {formatVND(item.price)}
-                    </span>
-                    <span className="text-[11px] text-[#6E6257]">{item.district}</span>
-                  </div>
-                </div>
-              </button>
+      {/* Hàng lọc phụ gọn */}
+      <section aria-label="Bộ lọc nhanh" className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <select
+            aria-label="Lọc theo tình trạng"
+            value={selectedCondition}
+            onChange={(e) => {
+              setSelectedCondition(e.target.value as ItemCondition | "ALL");
+              setPage(1);
+            }}
+            className="h-9 rounded-lg border border-transparent bg-[#F6F4EF] px-3 text-[13px] font-medium text-[#18181B] outline-none transition focus:border-[#18181B] focus:bg-white"
+          >
+            <option value="ALL">Tình trạng: Tất cả</option>
+            {CONDITIONS.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
             ))}
-          </div>
-        </section>
-      ) : null}
+          </select>
 
-      {/* Bộ lọc tìm kiếm (<search> semantic HTML) */}
-      <search className="rounded-2xl border border-[#E6DCCB] bg-white p-4 shadow-2xs">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
-          <div className="lg:col-span-2">
-            <label htmlFor="browse-search" className="mb-1 block text-xs font-semibold text-[#5E5248]">
-              Tìm theo tên món, mô tả, người bán
-            </label>
-            <div className="relative">
-              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#8C7E70]" />
-              <input
-                id="browse-search"
-                type="search"
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  setPage(1);
-                }}
-                placeholder="Đèn bàn, kệ sách, nồi inox..."
-                className="w-full rounded-xl border border-[#DFD4C2] bg-[#FAF6EF] py-2 pr-3 pl-9 text-sm outline-none focus:border-[#2E6F40] focus:bg-white"
-              />
-            </div>
-          </div>
+          <select
+            aria-label="Lọc theo mức giá"
+            value={priceRangeId}
+            onChange={(e) => {
+              setPriceRangeId(e.target.value as (typeof PRICE_RANGES)[number]["id"]);
+              setPage(1);
+            }}
+            className="h-9 rounded-lg border border-transparent bg-[#F6F4EF] px-3 text-[13px] font-medium text-[#18181B] outline-none transition focus:border-[#18181B] focus:bg-white"
+          >
+            {PRICE_RANGES.map((range) => (
+              <option key={range.id} value={range.id}>
+                {range.label}
+              </option>
+            ))}
+          </select>
 
-          <div>
-            <label htmlFor="browse-district" className="mb-1 block text-xs font-semibold text-[#5E5248]">
-              Quận Hà Nội
-            </label>
-            <select
-              id="browse-district"
-              value={selectedDistrict}
-              onChange={(e) => {
-                setSelectedDistrict(e.target.value as District | "ALL");
-                setPage(1);
-              }}
-              className="w-full rounded-xl border border-[#DFD4C2] bg-[#FAF6EF] px-3 py-2 text-sm outline-none focus:border-[#2E6F40]"
-            >
-              <option value="ALL">Cả 6 quận</option>
-              {DISTRICTS.map((d) => (
-                <option key={d} value={d}>
-                  {d}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label htmlFor="browse-condition" className="mb-1 block text-xs font-semibold text-[#5E5248]">
-              Tình trạng
-            </label>
-            <select
-              id="browse-condition"
-              value={selectedCondition}
-              onChange={(e) => {
-                setSelectedCondition(e.target.value as ItemCondition | "ALL");
-                setPage(1);
-              }}
-              className="w-full rounded-xl border border-[#DFD4C2] bg-[#FAF6EF] px-3 py-2 text-sm outline-none focus:border-[#2E6F40]"
-            >
-              <option value="ALL">Mọi tình trạng</option>
-              {CONDITIONS.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label htmlFor="browse-min" className="mb-1 block text-xs font-semibold text-[#5E5248]">
-              Giá từ (đ)
-            </label>
-            <input
-              id="browse-min"
-              type="number"
-              min={0}
-              step={10000}
-              value={minPrice}
-              onChange={(e) => {
-                setMinPrice(e.target.value);
-                setPage(1);
-              }}
-              placeholder="0"
-              className="w-full rounded-xl border border-[#DFD4C2] bg-[#FAF6EF] px-3 py-2 text-sm tabular-nums outline-none focus:border-[#2E6F40]"
-            />
-          </div>
-
-          <div>
-            <label htmlFor="browse-max" className="mb-1 block text-xs font-semibold text-[#5E5248]">
-              Giá đến (đ)
-            </label>
-            <input
-              id="browse-max"
-              type="number"
-              min={0}
-              step={10000}
-              value={maxPrice}
-              onChange={(e) => {
-                setMaxPrice(e.target.value);
-                setPage(1);
-              }}
-              placeholder="Không giới hạn"
-              className="w-full rounded-xl border border-[#DFD4C2] bg-[#FAF6EF] px-3 py-2 text-sm tabular-nums outline-none focus:border-[#2E6F40]"
-            />
-          </div>
-        </div>
-
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#EFE7DA] pt-3">
-          <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-[#4A4038]">
+          <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg bg-[#F6F4EF] px-3 text-[13px] font-medium text-[#18181B] select-none">
             <input
               type="checkbox"
               checked={onlyAvailable}
@@ -341,61 +297,101 @@ export function BrowseView({
                 setOnlyAvailable(e.target.checked);
                 setPage(1);
               }}
-              className="h-4 w-4 accent-[#2E6F40]"
+              className="h-4 w-4 rounded border border-[#A1A1AA] accent-[#E85D2A]"
             />
-            Chỉ hiện món còn bán
+            <span>Chỉ hiện món còn bán</span>
           </label>
 
-          <div className="flex items-center gap-3 text-xs text-[#6E6257]">
-            <span>Tìm thấy {filtered.length} món</span>
+          {hasActiveFilters ? (
             <button
               type="button"
               onClick={resetFilters}
-              className="font-semibold text-[#2E6F40] hover:underline"
+              className="h-9 rounded-lg px-2.5 text-[13px] font-semibold text-[#E85D2A] hover:bg-[#FFEDE8]"
             >
-              Xóa bộ lọc
+              Xóa lọc
+            </button>
+          ) : null}
+        </div>
+
+        <p className="text-[13px] text-[#71717A] tabular-nums">
+          {filtered.length} món
+          {selectedDistrict !== "ALL" ? ` quanh ${selectedDistrict}` : " quanh 6 quận"}
+        </p>
+      </section>
+
+      {/* Lưới sản phẩm 5 cột Desktop / 3 cột Tablet / 2 cột Mobile — Không viền, không bóng đổ */}
+      {pageItems.length === 0 ? (
+        <div className="flex flex-col items-center rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] px-6 py-12 text-center">
+          <img
+            src="/brand/empty-order.png"
+            alt=""
+            width={160}
+            height={140}
+            className="mb-4 h-28 w-auto object-contain"
+          />
+          <h2 className="text-base font-semibold text-[#18181B]">
+            {listings.length === 0
+              ? "Chưa có món đồ nào được đăng quanh khu bạn"
+              : "Chưa có món nào khớp bộ lọc"}
+          </h2>
+          <p className="mt-1 max-w-md text-sm text-[#71717A]">
+            {listings.length === 0
+              ? "Hãy là người đầu tiên dọn tủ và đăng món đồ cũ còn dùng tốt lên Sạp đồ Si nhé."
+              : "Thử xóa bớt bộ lọc hoặc chuyển sang xem cả 6 quận nội thành Hà Nội."}
+          </p>
+          <div className="mt-4 flex flex-wrap justify-center gap-2.5">
+            {hasActiveFilters ? (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-4 py-2 text-sm font-semibold text-[#18181B] hover:bg-[#E7E5E4]/50"
+              >
+                Xem tất cả món
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={onOpenCreateListing}
+              className="rounded-lg bg-[#E85D2A] px-4 py-2 text-sm font-semibold text-white hover:bg-[#CF4B19]"
+            >
+              + Đăng món ngay
             </button>
           </div>
         </div>
-      </search>
-
-      {/* Lưới sản phẩm + phân trang 12 món/trang */}
-      {pageItems.length === 0 ? (
-        <div className="rounded-3xl border border-dashed border-[#D8CBB8] bg-white px-6 py-12 text-center">
-          <p className="text-base font-bold text-[#2C241E]">Chưa có món nào khớp bộ lọc</p>
-          <p className="mt-1 text-sm text-[#6E6257]">
-            Thử mở rộng mức giá hoặc chuyển sang xem các quận khác quanh Hà Nội nhé.
-          </p>
-        </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {pageItems.map((item) => {
+        <section
+          aria-label="Danh sách món đồ quanh bạn"
+          className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 lg:grid-cols-5"
+        >
+          {pageItems.map((item, idx) => {
             const isSaved = savedIds.includes(item.id);
             const isOwn = currentUser?.id === item.sellerId;
+            const photos = resolveListingImages(item);
+            const locationLabel = item.meetupSpot
+              ? `${item.meetupSpot} · ${item.district}`
+              : item.district;
+
             return (
-              <article
-                key={item.id}
-                className="flex flex-col overflow-hidden rounded-3xl border border-[#E6DCCB] bg-white shadow-2xs transition hover:border-[#2E6F40]"
-              >
-                <button
-                  type="button"
-                  onClick={() => onOpenListing(item)}
-                  className="relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden bg-[#FAF6EF]"
-                >
-                  {item.imageUrl ? (
-                    <img
-                      src={item.imageUrl}
-                      alt={item.title}
-                      className="h-full w-full object-cover"
+              <article key={item.id} className="group flex flex-col">
+                <div className="relative mb-2.5 aspect-square w-full overflow-hidden rounded-lg bg-[#F6F4EF]">
+                  <Link
+                    href={`/items/${item.id}`}
+                    aria-label={`Xem chi tiết ${item.title}`}
+                    className="block h-full w-full"
+                  >
+                    <ListingPhoto
+                      listingId={item.id}
+                      imageUrl={item.imageUrl}
+                      imageUrls={item.imageUrls}
+                      title={item.title}
+                      category={item.category}
+                      priority={idx < 5 && safePage === 1}
+                      className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
                     />
-                  ) : (
-                    <CategoryIcon category={item.category} size={92} />
-                  )}
-                  <span className="absolute top-3 left-3 rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-semibold text-[#2C241E] shadow-xs">
-                    {item.condition}
-                  </span>
+                  </Link>
+
                   {item.status !== "available" ? (
-                    <span className="absolute top-3 right-3 rounded-full bg-[#2C241E]/85 px-2.5 py-1 text-[11px] font-semibold text-white">
+                    <span className="pointer-events-none absolute top-2 left-2 rounded-md bg-[#18181B]/90 px-2 py-0.5 text-[11px] font-semibold text-white">
                       {item.status === "reserved"
                         ? "Đang giữ đơn"
                         : item.status === "sold"
@@ -403,78 +399,68 @@ export function BrowseView({
                           : "Tạm ngừng"}
                     </span>
                   ) : null}
-                </button>
 
-                <div className="flex flex-1 flex-col justify-between p-4">
-                  <div>
-                    <div className="flex items-start justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => onOpenListing(item)}
-                        className="text-left text-base font-bold text-[#2C241E] hover:text-[#2E6F40]"
-                      >
-                        {item.title}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onToggleSave(item.id)}
-                        aria-label={isSaved ? "Bỏ lưu món" : "Lưu món"}
-                        className={`rounded-full p-1.5 transition ${
-                          isSaved
-                            ? "bg-[#E8F2EA] text-[#2E6F40]"
-                            : "text-[#8C7E70] hover:bg-[#FAF6EF]"
-                        }`}
-                      >
-                        <Bookmark className={`h-4 w-4 ${isSaved ? "fill-current" : ""}`} />
-                      </button>
-                    </div>
+                  <button
+                    type="button"
+                    onClick={() => onToggleSave(item.id)}
+                    aria-label={isSaved ? `Bỏ lưu ${item.title}` : `Lưu ${item.title}`}
+                    className="absolute top-2.5 right-2.5 inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#FFFFFF]/95 text-[#18181B] transition-colors duration-150 hover:bg-[#F6F4EF]"
+                  >
+                    <Heart
+                      strokeWidth={1.75}
+                      className={`h-4 w-4 ${
+                        isSaved ? "fill-[#E85D2A] text-[#E85D2A]" : "text-[#18181B]"
+                      }`}
+                    />
+                  </button>
 
-                    <p className="mt-1 text-lg font-bold text-[#B45309] tabular-nums">
-                      {formatVND(item.price)}
-                    </p>
-                    <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-[#5E5248]">
-                      {item.description}
-                    </p>
-                  </div>
-
-                  <div className="mt-4 flex items-center justify-between border-t border-[#EFE7DA] pt-3 text-xs text-[#6E6257]">
-                    <span className="inline-flex items-center gap-1 font-medium">
-                      <MapPin className="h-3.5 w-3.5 text-[#2E6F40]" />
-                      {item.district}
+                  {photos.length > 1 ? (
+                    <span className="pointer-events-none absolute right-2 bottom-2 rounded-md bg-[#18181B]/75 px-1.5 py-0.5 text-[11px] font-medium text-white tabular-nums">
+                      {photos.length} ảnh
                     </span>
-                    <span>
-                      {isOwn ? "Món của bạn" : item.sellerName}
-                    </span>
-                  </div>
+                  ) : null}
                 </div>
+
+                <Link href={`/items/${item.id}`} className="block space-y-0.5">
+                  <p className="font-price text-[18px] leading-6 font-bold tracking-[-0.25px] text-[#18181B]">
+                    {formatVND(item.price)}
+                  </p>
+                  <h2 className="truncate text-[14px] leading-[21px] font-normal text-[#18181B] group-hover:text-[#E85D2A]">
+                    {item.title}
+                  </h2>
+                  <p className="truncate text-[13px] leading-[18px] text-[#71717A]">
+                    {locationLabel} · {formatRelativeTimeVN(item.createdAt)}
+                    {isOwn ? " · Bạn đăng" : ""}
+                  </p>
+                </Link>
               </article>
             );
           })}
-        </div>
+        </section>
       )}
 
       {totalPages > 1 ? (
         <nav
           aria-label="Phân trang danh sách món"
-          className="flex items-center justify-center gap-2 pt-2"
+          className="flex items-center justify-center gap-2 pt-3"
         >
           <button
             type="button"
             disabled={safePage <= 1}
             onClick={() => setPage((p) => Math.max(1, p - 1))}
-            className="inline-flex items-center gap-1 rounded-xl border border-[#DFD4C2] bg-white px-3 py-2 text-xs font-semibold disabled:opacity-40"
+            className="inline-flex items-center gap-1 rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-3 py-1.5 text-xs font-semibold text-[#18181B] hover:bg-[#F6F4EF] disabled:opacity-40"
           >
             <ChevronLeft className="h-4 w-4" />
             Trước
           </button>
-          <span className="px-3 text-xs font-semibold text-[#5E5248] tabular-nums">
+          <span className="px-3 text-xs font-medium text-[#71717A] tabular-nums">
             Trang {safePage} / {totalPages}
           </span>
           <button
             type="button"
             disabled={safePage >= totalPages}
             onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-            className="inline-flex items-center gap-1 rounded-xl border border-[#DFD4C2] bg-white px-3 py-2 text-xs font-semibold disabled:opacity-40"
+            className="inline-flex items-center gap-1 rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-3 py-1.5 text-xs font-semibold text-[#18181B] hover:bg-[#F6F4EF] disabled:opacity-40"
           >
             Sau
             <ChevronRight className="h-4 w-4" />

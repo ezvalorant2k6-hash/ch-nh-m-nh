@@ -92,7 +92,7 @@ export function AdminDashboard({
       }
       setAuthenticated(true);
       setPin("");
-      toast.success("Đã mở trang quản trị Chợ Nhà Mình.");
+      toast.success("Đã mở trang quản trị Sạp đồ Si.");
     } finally {
       setLoggingIn(false);
     }
@@ -161,7 +161,7 @@ export function AdminDashboard({
     if (!raw) return;
     const compressed = await compressImageFile(raw, { maxDimension: 1000, quality: 0.8 });
     setQrFile(compressed);
-    toast.info(`Đã nén ảnh QR WebP (${Math.round(compressed.size / 1024)} KB)`);
+    toast.info("Đã tối ưu ảnh QR.");
   }
 
   async function handleSaveSettings(e: React.FormEvent) {
@@ -192,23 +192,23 @@ export function AdminDashboard({
 
   if (!authenticated) {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-[#FAF6EF] p-4">
+      <div className="flex min-h-dvh items-center justify-center bg-[#F6F4EF] p-4">
         <form
           onSubmit={handlePinLogin}
-          className="w-full max-w-sm space-y-4 rounded-3xl border border-[#E6DCCB] bg-white p-6 shadow-md"
+          className="w-full max-w-sm space-y-4 rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] p-6"
         >
           <div className="flex items-center gap-3">
-            <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#2E6F40] text-white">
+            <span className="flex h-11 w-11 items-center justify-center rounded-lg bg-[#E85D2A] text-white">
               <Lock className="h-5 w-5" />
             </span>
             <div>
-              <h1 className="text-lg font-bold text-[#2C241E]">Quản trị Chợ Nhà Mình</h1>
-              <p className="text-xs text-[#6E6257]">Duyệt bill nạp ví & xử lý tranh chấp</p>
+              <h1 className="text-lg font-bold text-[#18181B]">Quản trị Sạp đồ Si</h1>
+              <p className="text-xs text-[#71717A]">Duyệt bill nạp ví & xử lý đối soát</p>
             </div>
           </div>
 
           <div>
-            <label htmlFor="admin-pin" className="mb-1.5 block text-xs font-semibold">
+            <label htmlFor="admin-pin" className="mb-1.5 block text-xs font-semibold text-[#18181B]">
               Nhập mã PIN quản trị
             </label>
             <input
@@ -218,23 +218,23 @@ export function AdminDashboard({
               value={pin}
               onChange={(e) => setPin(e.target.value)}
               placeholder="••••"
-              className="w-full rounded-xl border border-[#DFD4C2] bg-[#FAF6EF] px-4 py-2.5 text-center text-lg tracking-widest outline-none focus:border-[#2E6F40]"
+              className="w-full rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] px-4 py-2.5 text-center text-lg tracking-widest outline-none focus:border-[#18181B] focus:bg-[#FFFFFF]"
             />
           </div>
 
           <button
             type="submit"
             disabled={loggingIn}
-            className="w-full rounded-xl bg-[#2E6F40] py-2.5 text-sm font-semibold text-white hover:bg-[#245832]"
+            className="w-full rounded-lg bg-[#E85D2A] py-2.5 text-sm font-semibold text-white hover:bg-[#CF4B19]"
           >
             {loggingIn ? "Đang kiểm tra..." : "Mở trang quản trị"}
           </button>
 
           <Link
             href="/"
-            className="flex items-center justify-center gap-1 text-xs font-semibold text-[#5E5248] hover:text-[#2E6F40]"
+            className="flex items-center justify-center gap-1 text-xs font-semibold text-[#18181B] hover:text-[#E85D2A]"
           >
-            <ArrowLeft className="h-3.5 w-3.5" /> Quay lại sàn Chợ Nhà Mình
+            <ArrowLeft className="h-3.5 w-3.5" /> Quay lại Sạp đồ Si
           </Link>
         </form>
       </div>
@@ -245,21 +245,21 @@ export function AdminDashboard({
     overview?.topups.filter((t) => !t.isSandboxCredit && t.billStatus === "pending").length ?? 0;
 
   return (
-    <div className="min-h-dvh bg-[#FAF6EF]">
-      <header className="border-b border-[#E6DCCB] bg-white">
+    <div className="min-h-dvh bg-[#F6F4EF]">
+      <header className="border-b border-[#E7E5E4] bg-[#FFFFFF]">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
           <div className="flex items-center gap-3">
             <Link
               href="/"
-              className="inline-flex items-center gap-1 rounded-xl border border-[#DFD4C2] px-3 py-1.5 text-xs font-semibold text-[#5E5248] hover:bg-[#FAF6EF]"
+              className="inline-flex items-center gap-1 rounded-lg border border-[#E7E5E4] px-3 py-1.5 text-xs font-semibold text-[#18181B] hover:bg-[#F6F4EF]"
             >
               <ArrowLeft className="h-3.5 w-3.5" /> Về sàn
             </Link>
             <div>
-              <h1 className="text-base font-bold text-[#2C241E]">
-                Quản trị Chợ Nhà Mình (/admin)
+              <h1 className="text-base font-bold text-[#18181B]">
+                Quản trị Sạp đồ Si (/admin)
               </h1>
-              <p className="text-[11px] text-[#6E6257]">
+              <p className="text-[11px] text-[#71717A]">
                 Chế độ:{" "}
                 {overview?.storageMode === "supabase" ? "Supabase" : "Local Fallback (.local-data/)"} ·{" "}
                 {overview?.listingsCount ?? 0} món · {overview?.allOrdersCount ?? 0} đơn
@@ -270,7 +270,7 @@ export function AdminDashboard({
           <button
             type="button"
             onClick={handleLogout}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-1.5 text-xs font-semibold text-[#B91C1C]"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#E7E5E4] bg-[#FFEDE8] px-3 py-1.5 text-xs font-semibold text-[#BA1A1A]"
           >
             <LogOut className="h-3.5 w-3.5" /> Khóa quản trị
           </button>
@@ -282,8 +282,8 @@ export function AdminDashboard({
           <button
             type="button"
             onClick={() => setTab("bills")}
-            className={`inline-flex items-center gap-1.5 rounded-2xl px-4 py-2 text-xs font-bold ${
-              tab === "bills" ? "bg-[#2E6F40] text-white" : "bg-white text-[#5E5248]"
+            className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold ${
+              tab === "bills" ? "bg-[#18181B] text-white" : "border border-[#E7E5E4] bg-[#FFFFFF] text-[#18181B]"
             }`}
           >
             <ShieldCheck className="h-4 w-4" />
@@ -292,18 +292,18 @@ export function AdminDashboard({
           <button
             type="button"
             onClick={() => setTab("disputes")}
-            className={`inline-flex items-center gap-1.5 rounded-2xl px-4 py-2 text-xs font-bold ${
-              tab === "disputes" ? "bg-[#2E6F40] text-white" : "bg-white text-[#5E5248]"
+            className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold ${
+              tab === "disputes" ? "bg-[#18181B] text-white" : "border border-[#E7E5E4] bg-[#FFFFFF] text-[#18181B]"
             }`}
           >
             <AlertTriangle className="h-4 w-4" />
-            Tranh chấp & Báo cáo ({(overview?.orders.length ?? 0) + (overview?.reports.length ?? 0)})
+            Đối soát, Tranh chấp & Báo cáo ({(overview?.orders.length ?? 0) + (overview?.reports.length ?? 0)})
           </button>
           <button
             type="button"
             onClick={() => setTab("settings")}
-            className={`inline-flex items-center gap-1.5 rounded-2xl px-4 py-2 text-xs font-bold ${
-              tab === "settings" ? "bg-[#2E6F40] text-white" : "bg-white text-[#5E5248]"
+            className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold ${
+              tab === "settings" ? "bg-[#18181B] text-white" : "border border-[#E7E5E4] bg-[#FFFFFF] text-[#18181B]"
             }`}
           >
             <Settings className="h-4 w-4" />
@@ -315,27 +315,27 @@ export function AdminDashboard({
         {tab === "bills" ? (
           <section className="space-y-3">
             {!overview || overview.topups.length === 0 ? (
-              <div className="rounded-3xl border border-[#E6DCCB] bg-white p-8 text-center text-sm text-[#6E6257]">
+              <div className="rounded-3xl border border-[#E5E7EB] bg-white p-8 text-center text-sm text-[#6B7280]">
                 Chưa có phiếu nạp ví nào.
               </div>
             ) : (
               overview.topups.map((t) => (
                 <article
                   key={t.id}
-                  className="flex flex-col justify-between gap-4 rounded-3xl border border-[#E6DCCB] bg-white p-5 md:flex-row md:items-center"
+                  className="flex flex-col justify-between gap-4 rounded-3xl border border-[#E5E7EB] bg-white p-5 md:flex-row md:items-center"
                 >
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-base font-bold text-[#B45309] tabular-nums">
+                      <span className="text-base font-bold text-[#111827] tabular-nums">
                         +{formatVND(t.amount)}
                       </span>
                       <span
-                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                        className={`rounded-md px-2.5 py-0.5 text-[11px] font-semibold ${
                           t.billStatus === "manual_verified"
-                            ? "bg-[#E8F2EA] text-[#2E6F40]"
+                            ? "bg-[#F6F4EF] text-[#18181B]"
                             : t.billStatus === "needs_review"
-                              ? "bg-[#FEF2F2] text-[#B91C1C]"
-                              : "bg-[#FEF3C7] text-[#B45309]"
+                              ? "bg-[#FFEDE8] text-[#BA1A1A]"
+                              : "bg-[#FFEDE8] text-[#5D1800]"
                         }`}
                       >
                         {t.billStatus === "manual_verified"
@@ -345,17 +345,17 @@ export function AdminDashboard({
                             : "Chờ duyệt bill"}
                       </span>
                       {t.isSandboxCredit ? (
-                        <span className="rounded-full bg-[#FAF6EF] px-2 py-0.5 text-[11px] font-semibold text-[#6E6257]">
+                        <span className="rounded-full bg-[#F7F8FA] px-2 py-0.5 text-[11px] font-semibold text-[#6B7280]">
                           Nạp thử (Mô phỏng)
                         </span>
                       ) : null}
                     </div>
-                    <div className="text-xs text-[#2C241E]">
+                    <div className="text-xs text-[#111827]">
                       Người nạp: <strong>{t.profileName}</strong> ·{" "}
                       {formatDateTimeVN(t.createdAt)}
                     </div>
                     {t.billNote ? (
-                      <div className="text-xs text-[#5E5248]">Ghi chú: {t.billNote}</div>
+                      <div className="text-xs text-[#374151]">Ghi chú: {t.billNote}</div>
                     ) : null}
                   </div>
 
@@ -365,10 +365,10 @@ export function AdminDashboard({
                         <button
                           type="button"
                           onClick={() => setProofPreviewId(t.id)}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-[#2E6F40] bg-white px-3 py-2 text-xs font-semibold text-[#2E6F40]"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-3 py-2 text-xs font-semibold text-[#18181B] hover:bg-[#F6F4EF]"
                         >
-                          <Eye className="h-4 w-4" />
-                          Xem ảnh bill (riêng tư)
+                          <Eye className="h-4 w-4 text-[#E85D2A]" />
+                          Xem ảnh biên lai
                         </button>
                       ) : null}
 
@@ -379,14 +379,14 @@ export function AdminDashboard({
                           setBillNotes((prev) => ({ ...prev, [t.id]: e.target.value }))
                         }
                         placeholder="Ghi chú duyệt..."
-                        className="rounded-xl border border-[#DFD4C2] bg-[#FAF6EF] px-3 py-1.5 text-xs"
+                        className="rounded-xl border border-[#E5E7EB] bg-[#F7F8FA] px-3 py-1.5 text-xs"
                       />
 
                       {t.billStatus !== "manual_verified" ? (
                         <button
                           type="button"
                           onClick={() => handleReviewBill(t.id, "manual_verified")}
-                          className="inline-flex items-center gap-1 rounded-xl bg-[#2E6F40] px-3.5 py-2 text-xs font-semibold text-white"
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#E85D2A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#CF4B19]"
                         >
                           <CheckCircle2 className="h-4 w-4" />
                           Duyệt cộng ví
@@ -414,30 +414,30 @@ export function AdminDashboard({
         {tab === "disputes" ? (
           <section className="space-y-5">
             <div className="space-y-3">
-              <h2 className="text-base font-bold text-[#2C241E]">
+              <h2 className="text-base font-bold text-[#111827]">
                 Đơn tranh chấp / Yêu cầu hoàn trả ({overview?.orders.length ?? 0})
               </h2>
               {overview?.orders.length === 0 ? (
-                <p className="rounded-2xl bg-white p-5 text-xs text-[#6E6257]">
+                <p className="rounded-2xl bg-white p-5 text-xs text-[#6B7280]">
                   Không có đơn hàng nào đang tranh chấp hoặc chờ xử lý trả hàng.
                 </p>
               ) : (
                 overview?.orders.map((o) => (
                   <article
                     key={o.id}
-                    className="space-y-3 rounded-3xl border border-[#E6DCCB] bg-white p-5 text-xs"
+                    className="space-y-3 rounded-3xl border border-[#E5E7EB] bg-white p-5 text-xs"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <strong className="text-sm text-[#2C241E]">
+                        <strong className="text-sm text-[#111827]">
                           {o.orderCode} · {o.productSnapshots.map((s) => s.title).join(", ")}
                         </strong>
-                        <div className="text-[#5E5248]">
+                        <div className="text-[#374151]">
                           Mua: {o.buyerName} · Bán: {o.sellerName} · Số tiền:{" "}
                           <strong className="tabular-nums">{formatVND(o.amount)}</strong>
                         </div>
                       </div>
-                      <span className="rounded-full bg-[#FEF3C7] px-3 py-1 font-bold text-[#B45309]">
+                      <span className="rounded-full bg-[#FEF3C7] px-3 py-1 font-bold text-[#111827]">
                         {o.status}
                       </span>
                     </div>
@@ -458,7 +458,7 @@ export function AdminDashboard({
                         <button
                           type="button"
                           onClick={() => handleOrderAction(o.id, { action: "approve_return" })}
-                          className="rounded-xl bg-[#2E6F40] px-3.5 py-2 font-semibold text-white"
+                          className="rounded-lg bg-[#E85D2A] px-3.5 py-2 font-semibold text-white"
                         >
                           Duyệt yêu cầu trả hàng
                         </button>
@@ -468,10 +468,39 @@ export function AdminDashboard({
                         <button
                           type="button"
                           onClick={() => handleOrderAction(o.id, { action: "confirm_return" })}
-                          className="rounded-xl bg-[#2E6F40] px-3.5 py-2 font-semibold text-white"
+                          className="rounded-lg bg-[#E85D2A] px-3.5 py-2 font-semibold text-white"
                         >
                           Xác nhận đã nhận hàng trả & Hoàn tiền
                         </button>
+                      ) : null}
+
+                      {o.status === "needs_reconciliation" ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleOrderAction(o.id, {
+                                action: "resolve_reconciliation",
+                                outcome: "complete",
+                              })
+                            }
+                            className="rounded-lg bg-[#E85D2A] px-3.5 py-2 font-semibold text-white hover:bg-[#CF4B19]"
+                          >
+                            Giải ngân hoàn tất cho người bán
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleOrderAction(o.id, {
+                                action: "resolve_reconciliation",
+                                outcome: "refund",
+                              })
+                            }
+                            className="rounded-lg bg-[#18181B] px-3.5 py-2 font-semibold text-white"
+                          >
+                            Hoàn tiền cho người mua
+                          </button>
+                        </>
                       ) : null}
 
                       {o.status === "disputed" ? (
@@ -484,7 +513,7 @@ export function AdminDashboard({
                                 outcome: "complete",
                               })
                             }
-                            className="rounded-xl border border-[#2E6F40] bg-white px-3.5 py-2 font-semibold text-[#2E6F40]"
+                            className="rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-3.5 py-2 font-semibold text-[#18181B]"
                           >
                             Mở lại chờ người mua tự xác nhận
                           </button>
@@ -496,7 +525,7 @@ export function AdminDashboard({
                                 outcome: "refund",
                               })
                             }
-                            className="rounded-xl bg-[#B45309] px-3.5 py-2 font-semibold text-white"
+                            className="rounded-xl bg-[#111827] px-3.5 py-2 font-semibold text-white"
                           >
                             Duyệt hoàn tiền theo quy trình trả hàng
                           </button>
@@ -515,7 +544,7 @@ export function AdminDashboard({
                               }))
                             }
                             placeholder="Lý do ngoại lệ không cần trả hàng..."
-                            className="rounded-xl border border-[#DFD4C2] bg-[#FAF6EF] px-3 py-1.5"
+                            className="rounded-xl border border-[#E5E7EB] bg-[#F7F8FA] px-3 py-1.5"
                           />
                           <button
                             type="button"
@@ -540,29 +569,29 @@ export function AdminDashboard({
             </div>
 
             <div className="space-y-3">
-              <h2 className="text-base font-bold text-[#2C241E]">
+              <h2 className="text-base font-bold text-[#111827]">
                 Báo cáo từ người dùng ({overview?.reports.length ?? 0})
               </h2>
               {overview?.reports.length === 0 ? (
-                <p className="rounded-2xl bg-white p-5 text-xs text-[#6E6257]">
+                <p className="rounded-2xl bg-white p-5 text-xs text-[#6B7280]">
                   Chưa có báo cáo nào.
                 </p>
               ) : (
                 overview?.reports.map((r) => (
                   <div
                     key={r.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E6DCCB] bg-white p-4 text-xs"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E5E7EB] bg-white p-4 text-xs"
                   >
                     <div>
-                      <div className="font-bold text-[#2C241E]">
+                      <div className="font-bold text-[#111827]">
                         [{r.kind === "product" ? "Món hàng" : "Tài khoản"}] {r.targetLabel}
                       </div>
-                      <div className="text-[#5E5248]">
+                      <div className="text-[#374151]">
                         {r.reporterName}: {r.reason}
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className="rounded-full bg-[#FAF6EF] px-2.5 py-1 font-semibold">
+                      <span className="rounded-full bg-[#F7F8FA] px-2.5 py-1 font-semibold">
                         {r.status}
                       </span>
                       {r.status === "open" ? (
@@ -570,14 +599,14 @@ export function AdminDashboard({
                           <button
                             type="button"
                             onClick={() => handleReportStatus(r.id, "reviewed")}
-                            className="rounded-xl bg-[#2E6F40] px-3 py-1.5 font-semibold text-white"
+                            className="rounded-lg bg-[#E85D2A] px-3 py-1.5 font-semibold text-white"
                           >
                             Đã xem xét
                           </button>
                           <button
                             type="button"
                             onClick={() => handleReportStatus(r.id, "dismissed")}
-                            className="rounded-xl border border-[#DFD4C2] px-3 py-1.5 font-semibold"
+                            className="rounded-xl border border-[#E5E7EB] px-3 py-1.5 font-semibold"
                           >
                             Bỏ qua
                           </button>
@@ -595,10 +624,10 @@ export function AdminDashboard({
         {tab === "settings" ? (
           <form
             onSubmit={handleSaveSettings}
-            className="grid grid-cols-1 gap-5 rounded-3xl border border-[#E6DCCB] bg-white p-6 md:grid-cols-2"
+            className="grid grid-cols-1 gap-5 rounded-3xl border border-[#E5E7EB] bg-white p-6 md:grid-cols-2"
           >
             <div className="space-y-4">
-              <h2 className="text-base font-bold text-[#2C241E]">Thông tin sàn & Tài khoản QR</h2>
+              <h2 className="text-base font-bold text-[#111827]">Thông tin sàn & Tài khoản QR</h2>
               <div>
                 <label htmlFor="set-shop" className="mb-1 block text-xs font-semibold">
                   Tên sàn
@@ -608,7 +637,7 @@ export function AdminDashboard({
                   type="text"
                   value={shopName}
                   onChange={(e) => setShopName(e.target.value)}
-                  className="w-full rounded-xl border border-[#DFD4C2] bg-[#FAF6EF] px-3.5 py-2 text-sm"
+                  className="w-full rounded-xl border border-[#E5E7EB] bg-[#F7F8FA] px-3.5 py-2 text-sm"
                 />
               </div>
               <div>
@@ -620,7 +649,7 @@ export function AdminDashboard({
                   type="text"
                   value={bankName}
                   onChange={(e) => setBankName(e.target.value)}
-                  className="w-full rounded-xl border border-[#DFD4C2] bg-[#FAF6EF] px-3.5 py-2 text-sm"
+                  className="w-full rounded-xl border border-[#E5E7EB] bg-[#F7F8FA] px-3.5 py-2 text-sm"
                 />
               </div>
               <div>
@@ -632,7 +661,7 @@ export function AdminDashboard({
                   type="text"
                   value={bankAccountNumber}
                   onChange={(e) => setBankAccountNumber(e.target.value)}
-                  className="w-full rounded-xl border border-[#DFD4C2] bg-[#FAF6EF] px-3.5 py-2 font-mono text-sm"
+                  className="w-full rounded-xl border border-[#E5E7EB] bg-[#F7F8FA] px-3.5 py-2 font-mono text-sm"
                 />
               </div>
               <div>
@@ -644,7 +673,7 @@ export function AdminDashboard({
                   type="text"
                   value={bankAccountName}
                   onChange={(e) => setBankAccountName(e.target.value)}
-                  className="w-full rounded-xl border border-[#DFD4C2] bg-[#FAF6EF] px-3.5 py-2 text-sm"
+                  className="w-full rounded-xl border border-[#E5E7EB] bg-[#F7F8FA] px-3.5 py-2 text-sm"
                 />
               </div>
               <div>
@@ -656,29 +685,29 @@ export function AdminDashboard({
                   rows={2}
                   value={announcement}
                   onChange={(e) => setAnnouncement(e.target.value)}
-                  className="w-full rounded-xl border border-[#DFD4C2] bg-[#FAF6EF] px-3.5 py-2 text-sm"
+                  className="w-full rounded-xl border border-[#E5E7EB] bg-[#F7F8FA] px-3.5 py-2 text-sm"
                 />
               </div>
             </div>
 
             <div className="flex flex-col justify-between space-y-4">
               <div className="space-y-3">
-                <h2 className="text-base font-bold text-[#2C241E]">Ảnh QR tĩnh nhận nạp ví</h2>
+                <h2 className="text-base font-bold text-[#111827]">Ảnh QR tĩnh nhận nạp ví</h2>
                 {overview?.settings.qrImageUrl ? (
                   <img
                     src={overview.settings.qrImageUrl}
                     alt="QR tĩnh hiện tại"
-                    className="max-h-56 rounded-2xl border border-[#EFE7DA] bg-[#FAF6EF] p-2 object-contain"
+                    className="max-h-56 rounded-2xl border border-[#F3F4F6] bg-[#F7F8FA] p-2 object-contain"
                   />
                 ) : (
-                  <div className="rounded-2xl border border-dashed border-[#D8CBB8] bg-[#FAF6EF] p-6 text-center text-xs text-[#6E6257]">
+                  <div className="rounded-2xl border border-dashed border-[#E5E7EB] bg-[#F7F8FA] p-6 text-center text-xs text-[#6B7280]">
                     Chưa upload ảnh QR tĩnh.
                   </div>
                 )}
 
-                <label className="flex cursor-pointer items-center justify-center gap-2 rounded-2xl border border-dashed border-[#CBBBA3] bg-[#FAF6EF] px-4 py-3 text-xs font-semibold">
-                  <ImagePlus className="h-4 w-4 text-[#2E6F40]" />
-                  <span>{qrFile ? qrFile.name : "Tải ảnh QR mới (tự động nén WebP)"}</span>
+                <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-[#A1A1AA] bg-[#F6F4EF] px-4 py-3 text-xs font-semibold text-[#18181B]">
+                  <ImagePlus className="h-4 w-4 text-[#E85D2A]" />
+                  <span>{qrFile ? qrFile.name : "Tải ảnh QR mới"}</span>
                   <input
                     type="file"
                     accept="image/*"
@@ -691,7 +720,7 @@ export function AdminDashboard({
               <button
                 type="submit"
                 disabled={savingSettings}
-                className="rounded-xl bg-[#2E6F40] px-5 py-3 text-sm font-semibold text-white hover:bg-[#245832]"
+                className="rounded-lg bg-[#E85D2A] px-5 py-3 text-sm font-semibold text-white hover:bg-[#CF4B19]"
               >
                 {savingSettings ? "Đang lưu..." : "Lưu cài đặt & QR"}
               </button>
@@ -704,15 +733,15 @@ export function AdminDashboard({
         open={Boolean(proofPreviewId)}
         onClose={() => setProofPreviewId(null)}
         titleId="proof-preview-title"
-        title="Ảnh bill chuyển khoản (Bucket riêng tư)"
-        subtitle="Chỉ hiển thị qua API Route có xác thực PIN /admin."
+        title="Ảnh biên lai chuyển khoản"
+        subtitle="Chỉ hiển thị khi đã xác thực quyền quản trị."
         maxWidthClass="max-w-lg"
       >
         {proofPreviewId ? (
           <img
             src={`/api/admin/topups/${proofPreviewId}/proof`}
             alt="Ảnh chứng từ nạp ví"
-            className="max-h-[70dvh] w-full rounded-2xl border border-[#EFE7DA] object-contain"
+            className="max-h-[70dvh] w-full rounded-2xl border border-[#F3F4F6] object-contain"
           />
         ) : null}
       </NativeDialog>

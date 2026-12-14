@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { jsonError, resolveCurrentProfile } from "@/lib/api-helpers";
 import { normalizeDistrict } from "@/lib/catalog";
 import { validatePositiveVnd } from "@/lib/domain";
-import { mutateDatabaseState } from "@/lib/storage";
+import { mutateDatabaseState, savePublicUpload } from "@/lib/storage";
 
 export async function PATCH(
   req: NextRequest,
@@ -10,7 +10,32 @@ export async function PATCH(
 ) {
   try {
     const { id } = await context.params;
-    const body = (await req.json()) as Record<string, unknown>;
+    const contentType = req.headers.get("content-type") ?? "";
+    let body: Record<string, unknown> = {};
+    let uploadedImageUrl: string | undefined;
+    let removeImage = false;
+
+    if (contentType.includes("multipart/form-data")) {
+      const form = await req.formData();
+      body = {
+        title: form.has("title") ? String(form.get("title") ?? "") : undefined,
+        description: form.has("description") ? String(form.get("description") ?? "") : undefined,
+        budget: form.has("budget") ? Number(form.get("budget") ?? 0) : undefined,
+        district: form.has("district") ? form.get("district") : undefined,
+        meetupSpot: form.has("meetupSpot") ? String(form.get("meetupSpot") ?? "") : undefined,
+        status: form.has("status") ? String(form.get("status") ?? "") : undefined,
+      };
+      removeImage = String(form.get("removeImage") ?? "") === "true";
+      const file = form.get("image");
+      if (file instanceof File && file.size > 0) {
+        if (file.size > 4 * 1024 * 1024) {
+          return jsonError("Ảnh tham khảo cần nhỏ hơn 4MB.");
+        }
+        uploadedImageUrl = await savePublicUpload("wanted", file);
+      }
+    } else {
+      body = (await req.json()) as Record<string, unknown>;
+    }
 
     const result = await mutateDatabaseState(async (state) => {
       const user = await resolveCurrentProfile(state);
@@ -41,6 +66,14 @@ export async function PATCH(
       }
       if (body.district !== undefined) {
         post.district = normalizeDistrict(body.district);
+      }
+      if (typeof body.meetupSpot === "string") {
+        post.meetupSpot = body.meetupSpot.trim().slice(0, 120);
+      }
+      if (removeImage) {
+        post.imageUrl = "";
+      } else if (uploadedImageUrl !== undefined) {
+        post.imageUrl = uploadedImageUrl;
       }
       if (body.status === "open" || body.status === "closed") {
         post.status = body.status;

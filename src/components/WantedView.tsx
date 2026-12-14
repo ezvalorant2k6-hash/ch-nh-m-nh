@@ -1,10 +1,19 @@
 "use client";
 
-import { useState } from "react";
-import { CheckCircle2, Edit3, MapPin, MessageCircle, Plus } from "lucide-react";
+import { useMemo, useState } from "react";
+import {
+  CheckCircle2,
+  Edit3,
+  ImagePlus,
+  MapPin,
+  MessageCircle,
+  Plus,
+  Trash2,
+} from "lucide-react";
 import { toast } from "sonner";
 import { DISTRICTS } from "@/lib/catalog";
-import { formatDateTimeVN, formatVND } from "@/lib/format";
+import { formatRelativeTimeVN, formatVND } from "@/lib/format";
+import { compressImageFile } from "@/lib/image-compress";
 import { NativeDialog } from "@/components/NativeDialog";
 import type { District, Profile, WantedPost } from "@/types/secondhand";
 
@@ -23,13 +32,24 @@ export function WantedView({
   onRefresh,
   onStartChatWanted,
 }: WantedViewProps) {
+  const [filterDistrict, setFilterDistrict] = useState<District | "ALL">("ALL");
+
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingPost, setEditingPost] = useState<WantedPost | null>(null);
   const [title, setTitle] = useState("");
   const [budget, setBudget] = useState("300000");
   const [district, setDistrict] = useState<District>("Cầu Giấy");
+  const [meetupSpot, setMeetupSpot] = useState("");
   const [description, setDescription] = useState("");
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState("");
+  const [removeImage, setRemoveImage] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  const visiblePosts = useMemo(() => {
+    if (filterDistrict === "ALL") return posts;
+    return posts.filter((p) => p.district === filterDistrict);
+  }, [posts, filterDistrict]);
 
   function openCreate() {
     if (!currentUser) {
@@ -40,7 +60,11 @@ export function WantedView({
     setTitle("");
     setBudget("300000");
     setDistrict(currentUser.district);
+    setMeetupSpot("");
     setDescription("");
+    setImageFile(null);
+    setPreviewUrl("");
+    setRemoveImage(false);
     setDialogOpen(true);
   }
 
@@ -49,8 +73,22 @@ export function WantedView({
     setTitle(post.title);
     setBudget(String(post.budget));
     setDistrict(post.district);
+    setMeetupSpot(post.meetupSpot || "");
     setDescription(post.description);
+    setImageFile(null);
+    setPreviewUrl(post.imageUrl || "");
+    setRemoveImage(false);
     setDialogOpen(true);
+  }
+
+  async function handleSelectImage(e: React.ChangeEvent<HTMLInputElement>) {
+    const raw = e.target.files?.[0];
+    if (!raw) return;
+    const compressed = await compressImageFile(raw, { maxDimension: 1000, quality: 0.8 });
+    setImageFile(compressed);
+    setPreviewUrl(URL.createObjectURL(compressed));
+    setRemoveImage(false);
+    toast.info("Đã tối ưu ảnh tham khảo.");
   }
 
   async function handleSave(e: React.FormEvent) {
@@ -59,22 +97,25 @@ export function WantedView({
     try {
       const url = editingPost ? `/api/wanted/${editingPost.id}` : "/api/wanted";
       const method = editingPost ? "PATCH" : "POST";
-      const res = await fetch(url, {
-        method,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title,
-          budget: Math.round(Number(budget)),
-          district,
-          description,
-        }),
-      });
+      const form = new FormData();
+      form.set("title", title);
+      form.set("budget", String(Math.round(Number(budget))));
+      form.set("district", district);
+      form.set("meetupSpot", meetupSpot);
+      form.set("description", description);
+      if (imageFile) {
+        form.set("image", imageFile);
+      } else if (editingPost && removeImage) {
+        form.set("removeImage", "true");
+      }
+
+      const res = await fetch(url, { method, body: form });
       const data = (await res.json()) as { error?: string };
       if (!res.ok) {
         toast.error(data.error || "Không lưu được tin cần mua.");
         return;
       }
-      toast.success(editingPost ? "Đã cập nhật tin cần mua." : "Đã đăng lên Bảng cần mua.");
+      toast.success(editingPost ? "Đã cập nhật tin cần mua." : "Đã đăng lên Bảng Cần mua.");
       setDialogOpen(false);
       await onRefresh();
     } catch {
@@ -95,112 +136,218 @@ export function WantedView({
       toast.error("Không đổi được trạng thái.");
       return;
     }
-    toast.success(nextStatus === "closed" ? "Đã đóng tin cần mua." : "Đã mở lại tin cần mua.");
+    toast.success(nextStatus === "closed" ? "Đã đánh dấu đã tìm thấy." : "Đã mở lại tin cần mua.");
+    await onRefresh();
+  }
+
+  async function deletePost(post: WantedPost) {
+    const res = await fetch(`/api/wanted/${post.id}`, { method: "DELETE" });
+    if (!res.ok) {
+      toast.error("Không xóa được tin cần mua.");
+      return;
+    }
+    toast.success("Đã xóa tin cần mua.");
     await onRefresh();
   }
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col gap-3 rounded-3xl border border-[#E6DCCB] bg-white p-5 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-xl font-bold text-[#2C241E]">Bảng cần mua quanh Hà Nội</h1>
-          <p className="mt-1 text-sm text-[#5E5248]">
-            Đăng món bạn đang tìm cùng ngân sách dự kiến. Tin đang mở mới nhất luôn hiện đầu tiên.
+      {/* Header gọn */}
+      <section className="flex flex-wrap items-end justify-between gap-4 border-b border-[#E7E5E4] pb-5">
+        <div className="space-y-1">
+          <h1 className="text-2xl font-bold tracking-[-0.3px] text-[#18181B]">
+            Bảng cần mua quanh khu bạn
+          </h1>
+          <p className="text-sm text-[#71717A]">
+            Hàng xóm đang tìm mua đồ cũ — có món phù hợp hãy nhắn trao đổi ngay.
           </p>
         </div>
+
         <button
           type="button"
           onClick={openCreate}
-          className="inline-flex shrink-0 items-center gap-2 rounded-2xl bg-[#2E6F40] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#245832]"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[#E85D2A] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#CF4B19]"
         >
           <Plus className="h-4 w-4" />
           Đăng tin cần mua
         </button>
-      </div>
+      </section>
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        {posts.map((post) => {
-          const isOwn = currentUser?.id === post.posterId;
-          return (
-            <article
-              key={post.id}
-              className={`flex flex-col justify-between rounded-3xl border p-5 ${
-                post.status === "open"
-                  ? "border-[#E6DCCB] bg-white"
-                  : "border-[#EFE7DA] bg-[#F7F2EA] opacity-80"
+      {/* Thanh lọc quận ngang trên #F6F4EF */}
+      <section
+        aria-label="Lọc theo quận"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-[#F6F4EF] px-4 py-2.5"
+      >
+        <div className="no-scrollbar flex items-center gap-2 overflow-x-auto">
+          <button
+            type="button"
+            onClick={() => setFilterDistrict("ALL")}
+            className={`shrink-0 rounded-md px-3 py-1 text-xs font-medium transition ${
+              filterDistrict === "ALL"
+                ? "bg-[#18181B] text-white"
+                : "border border-[#E7E5E4] bg-[#FFFFFF] text-[#18181B] hover:bg-[#E7E5E4]/60"
+            }`}
+          >
+            Tất cả ({posts.length})
+          </button>
+          {DISTRICTS.map((d) => (
+            <button
+              key={d}
+              type="button"
+              onClick={() => setFilterDistrict(d)}
+              className={`shrink-0 rounded-md px-3 py-1 text-xs font-medium transition ${
+                filterDistrict === d
+                  ? "bg-[#18181B] text-white"
+                  : "border border-[#E7E5E4] bg-[#FFFFFF] text-[#18181B] hover:bg-[#E7E5E4]/60"
               }`}
             >
-              <div>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span
-                    className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
-                      post.status === "open"
-                        ? "bg-[#E8F2EA] text-[#2E6F40]"
-                        : "bg-[#E6DCCB] text-[#5E5248]"
-                    }`}
-                  >
-                    {post.status === "open" ? "Đang tìm mua" : "Đã tìm được / Đóng"}
-                  </span>
-                  <span className="inline-flex items-center gap-1 text-xs text-[#6E6257]">
-                    <MapPin className="h-3.5 w-3.5" />
-                    {post.district}
-                  </span>
+              {d}
+            </button>
+          ))}
+        </div>
+        <span className="hidden text-xs text-[#71717A] sm:inline">Tin đang tìm mới nhất ở trên</span>
+      </section>
+
+      {/* Lưới 3 cột Desktop / 1 cột Mobile */}
+      {visiblePosts.length === 0 ? (
+        <div className="flex flex-col items-center rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] px-6 py-12 text-center">
+          <img
+            src="/brand/empty-order.png"
+            alt=""
+            width={160}
+            height={140}
+            className="mb-4 h-28 w-auto object-contain"
+          />
+          <h2 className="text-base font-semibold text-[#18181B]">
+            Chưa có tin cần mua nào ở khu vực này
+          </h2>
+          <p className="mt-1 max-w-md text-sm text-[#71717A]">
+            Bạn đang tìm đồ gì dùng trong nhà? Đăng nhu cầu kèm mức ngân sách để hàng xóm quanh khu báo giá nhé.
+          </p>
+          <button
+            type="button"
+            onClick={openCreate}
+            className="mt-4 rounded-lg bg-[#E85D2A] px-4 py-2 text-sm font-semibold text-white hover:bg-[#CF4B19]"
+          >
+            + Đăng tin cần mua
+          </button>
+        </div>
+      ) : (
+        <section
+          aria-label="Danh sách tin cần mua"
+          className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3"
+        >
+          {visiblePosts.map((post) => {
+            const isOwn = currentUser?.id === post.posterId;
+            const isOpen = post.status === "open";
+            const locationText = post.meetupSpot
+              ? `${post.meetupSpot} · ${post.district}`
+              : post.district;
+
+            return (
+              <article
+                key={post.id}
+                className={`flex h-full flex-col justify-between gap-4 rounded-lg border border-[#E7E5E4] p-5 transition ${
+                  isOpen ? "bg-[#FFFFFF]" : "bg-[#F6F4EF] opacity-80"
+                }`}
+              >
+                <div className="space-y-3">
+                  <header className="flex items-start justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#18181B]">
+                      <span
+                        className={`inline-block h-2 w-2 rounded-full ${
+                          isOpen ? "bg-[#E85D2A]" : "bg-[#71717A]"
+                        }`}
+                      />
+                      <MapPin className="h-3.5 w-3.5 shrink-0 text-[#18181B]" />
+                      <span className="line-clamp-1">{locationText}</span>
+                    </span>
+                    <span className="font-price shrink-0 text-[15px] font-bold text-[#18181B]">
+                      Ngân sách ≤ {formatVND(post.budget)}
+                    </span>
+                  </header>
+
+                  {/* Thân thẻ hỗ trợ thumbnail tham khảo 56x56px tùy chọn */}
+                  <div className="flex items-start gap-3">
+                    {post.imageUrl ? (
+                      <img
+                        src={post.imageUrl}
+                        alt={`Ảnh tham khảo ${post.title}`}
+                        className="h-14 w-14 shrink-0 rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] object-cover"
+                      />
+                    ) : null}
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <h2 className="line-clamp-1 text-[15px] font-semibold text-[#18181B]">
+                        {post.title}
+                      </h2>
+                      <p className="line-clamp-2 text-[14px] leading-[21px] text-[#71717A]">
+                        {post.description}
+                      </p>
+                    </div>
+                  </div>
                 </div>
 
-                <h2 className="mt-3 text-lg font-bold text-[#2C241E]">{post.title}</h2>
-                <p className="mt-1 text-base font-bold text-[#B45309] tabular-nums">
-                  Ngân sách tới {formatVND(post.budget)}
-                </p>
-                <p className="mt-2 text-sm leading-relaxed text-[#4A4038]">{post.description}</p>
-              </div>
+                <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E7E5E4] pt-3">
+                  <span className="truncate text-xs text-[#71717A]">
+                    {post.posterName} · {formatRelativeTimeVN(post.createdAt)}
+                  </span>
 
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#EFE7DA] pt-3">
-                <span className="text-xs text-[#6E6257]">
-                  {post.posterName} · {formatDateTimeVN(post.createdAt)}
-                </span>
-
-                <div className="flex flex-wrap gap-2">
-                  {isOwn ? (
-                    <>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {isOwn ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => openEdit(post)}
+                          className="inline-flex items-center gap-1 rounded-md border border-[#E7E5E4] bg-[#FFFFFF] px-2.5 py-1.5 text-xs font-medium text-[#18181B] hover:bg-[#F6F4EF]"
+                        >
+                          <Edit3 className="h-3 w-3" />
+                          Sửa
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => toggleStatus(post)}
+                          className="inline-flex items-center gap-1 rounded-md bg-[#F6F4EF] px-2.5 py-1.5 text-xs font-medium text-[#18181B] hover:bg-[#E7E5E4]"
+                        >
+                          <CheckCircle2 className="h-3 w-3 text-[#E85D2A]" />
+                          {isOpen ? "Đã tìm thấy" : "Mở lại"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deletePost(post)}
+                          aria-label="Xóa tin cần mua"
+                          className="inline-flex items-center gap-1 rounded-md border border-[#E7E5E4] bg-[#FFFFFF] px-2 py-1.5 text-xs font-medium text-[#BA1A1A] hover:bg-[#FFEDE8]"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          Xóa
+                        </button>
+                      </>
+                    ) : isOpen ? (
                       <button
                         type="button"
-                        onClick={() => openEdit(post)}
-                        className="inline-flex items-center gap-1 rounded-xl border border-[#DFD4C2] bg-white px-3 py-1.5 text-xs font-semibold text-[#2C241E] hover:bg-[#FAF6EF]"
+                        onClick={() => {
+                          if (!currentUser) {
+                            onRequireLogin();
+                            return;
+                          }
+                          onStartChatWanted(post);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#18181B] px-3 py-2 text-xs font-semibold text-white transition hover:opacity-90"
                       >
-                        <Edit3 className="h-3.5 w-3.5" />
-                        Sửa
+                        <MessageCircle className="h-3.5 w-3.5" />
+                        Tôi có món này
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => toggleStatus(post)}
-                        className="inline-flex items-center gap-1 rounded-xl border border-[#2E6F40] bg-[#E8F2EA] px-3 py-1.5 text-xs font-semibold text-[#2E6F40]"
-                      >
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        {post.status === "open" ? "Đánh dấu đã xong" : "Mở lại"}
-                      </button>
-                    </>
-                  ) : post.status === "open" ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!currentUser) {
-                          onRequireLogin();
-                          return;
-                        }
-                        onStartChatWanted(post);
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#2E6F40] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#245832]"
-                    >
-                      <MessageCircle className="h-3.5 w-3.5" />
-                      Nhắn có món phù hợp
-                    </button>
-                  ) : null}
-                </div>
-              </div>
-            </article>
-          );
-        })}
-      </div>
+                    ) : (
+                      <span className="rounded-md bg-[#E7E5E4] px-2.5 py-1 text-xs font-medium text-[#71717A]">
+                        Đã tìm thấy
+                      </span>
+                    )}
+                  </div>
+                </footer>
+              </article>
+            );
+          })}
+        </section>
+      )}
 
       <NativeDialog
         open={dialogOpen}
@@ -211,7 +358,7 @@ export function WantedView({
       >
         <form onSubmit={handleSave} className="space-y-4">
           <div>
-            <label htmlFor="w-title" className="mb-1.5 block text-sm font-semibold">
+            <label htmlFor="w-title" className="mb-1.5 block text-sm font-semibold text-[#18181B]">
               Bạn đang tìm món gì?
             </label>
             <input
@@ -222,14 +369,14 @@ export function WantedView({
               maxLength={120}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="Ví dụ: Tìm bàn học gấp gọn còn chắc"
-              className="w-full rounded-xl border border-[#DFD4C2] bg-white px-3.5 py-2.5 outline-none focus:border-[#2E6F40]"
+              placeholder="Ví dụ: Cần tìm kệ sách gỗ 3 tầng còn chắc chắn"
+              className="w-full rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] px-3.5 py-2.5 text-sm outline-none focus:border-[#18181B] focus:bg-white"
             />
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label htmlFor="w-budget" className="mb-1.5 block text-sm font-semibold">
+              <label htmlFor="w-budget" className="mb-1.5 block text-sm font-semibold text-[#18181B]">
                 Ngân sách dự kiến (VND)
               </label>
               <input
@@ -240,19 +387,19 @@ export function WantedView({
                 step={10000}
                 value={budget}
                 onChange={(e) => setBudget(e.target.value)}
-                className="w-full rounded-xl border border-[#DFD4C2] bg-white px-3.5 py-2.5 tabular-nums outline-none focus:border-[#2E6F40]"
+                className="font-price w-full rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] px-3.5 py-2.5 text-sm font-bold outline-none focus:border-[#18181B] focus:bg-white"
               />
             </div>
 
             <div>
-              <label htmlFor="w-district" className="mb-1.5 block text-sm font-semibold">
-                Khu vực ưu tiên
+              <label htmlFor="w-district" className="mb-1.5 block text-sm font-semibold text-[#18181B]">
+                Quận ưu tiên
               </label>
               <select
                 id="w-district"
                 value={district}
                 onChange={(e) => setDistrict(e.target.value as District)}
-                className="w-full rounded-xl border border-[#DFD4C2] bg-white px-3.5 py-2.5 outline-none focus:border-[#2E6F40]"
+                className="w-full rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] px-3.5 py-2.5 text-sm outline-none focus:border-[#18181B] focus:bg-white"
               >
                 {DISTRICTS.map((d) => (
                   <option key={d} value={d}>
@@ -264,7 +411,22 @@ export function WantedView({
           </div>
 
           <div>
-            <label htmlFor="w-desc" className="mb-1.5 block text-sm font-semibold">
+            <label htmlFor="w-spot" className="mb-1.5 block text-sm font-semibold text-[#18181B]">
+              Cụm chung cư / Khu vực (tùy chọn)
+            </label>
+            <input
+              id="w-spot"
+              type="text"
+              maxLength={120}
+              value={meetupSpot}
+              onChange={(e) => setMeetupSpot(e.target.value)}
+              placeholder="Ví dụ: Thanh Xuân Complex, gần đường Xuân Thủy..."
+              className="w-full rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] px-3.5 py-2.5 text-sm outline-none focus:border-[#18181B] focus:bg-white"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="w-desc" className="mb-1.5 block text-sm font-semibold text-[#18181B]">
               Mô tả chi tiết nhu cầu
             </label>
             <textarea
@@ -276,22 +438,62 @@ export function WantedView({
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Kích thước, yêu cầu tình trạng, thời gian bạn có thể qua lấy..."
-              className="w-full rounded-xl border border-[#DFD4C2] bg-white px-3.5 py-2.5 outline-none focus:border-[#2E6F40]"
+              className="w-full rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] px-3.5 py-2.5 text-sm outline-none focus:border-[#18181B] focus:bg-white"
             />
+          </div>
+
+          <div>
+            <label htmlFor="w-image" className="mb-1.5 block text-sm font-semibold text-[#18181B]">
+              Ảnh mẫu tham khảo (tùy chọn)
+            </label>
+            <label
+              htmlFor="w-image"
+              className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-[#A1A1AA] bg-[#F6F4EF] px-4 py-3 text-sm font-medium text-[#18181B] hover:border-[#18181B]"
+            >
+              <ImagePlus className="h-4 w-4 text-[#E85D2A]" />
+              <span>{imageFile ? imageFile.name : "Chọn ảnh mẫu để người bán dễ hình dung"}</span>
+            </label>
+            <input
+              id="w-image"
+              type="file"
+              accept="image/*"
+              onChange={handleSelectImage}
+              className="sr-only"
+            />
+            {previewUrl ? (
+              <div className="mt-2 flex items-center gap-3">
+                <img
+                  src={previewUrl}
+                  alt="Ảnh mẫu tham khảo"
+                  className="h-16 w-16 rounded-lg border border-[#E7E5E4] object-cover"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImageFile(null);
+                    setPreviewUrl("");
+                    setRemoveImage(true);
+                  }}
+                  className="text-xs font-semibold text-[#BA1A1A] hover:underline"
+                >
+                  Xóa ảnh mẫu
+                </button>
+              </div>
+            ) : null}
           </div>
 
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
               onClick={() => setDialogOpen(false)}
-              className="rounded-xl border border-[#DFD4C2] bg-white px-4 py-2 text-sm font-semibold text-[#5E5248]"
+              className="rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-4 py-2 text-sm font-semibold text-[#18181B] hover:bg-[#F6F4EF]"
             >
               Hủy
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="rounded-xl bg-[#2E6F40] px-5 py-2 text-sm font-semibold text-white hover:bg-[#245832] disabled:opacity-60"
+              className="rounded-lg bg-[#E85D2A] px-5 py-2 text-sm font-semibold text-white hover:bg-[#CF4B19] disabled:opacity-60"
             >
               {saving ? "Đang lưu..." : editingPost ? "Lưu thay đổi" : "Đăng lên bảng"}
             </button>

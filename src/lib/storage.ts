@@ -43,7 +43,7 @@ export interface AppDatabaseState {
   ledger: LedgerEntry[];
 }
 
-export type PublicUploadFolder = "listings" | "chat" | "handover" | "qr" | "services";
+export type PublicUploadFolder = "listings" | "wanted" | "chat" | "handover" | "qr" | "services";
 
 const LOCAL_DATA_DIR = path.join(process.cwd(), ".local-data");
 const LOCAL_STATE_FILE = path.join(LOCAL_DATA_DIR, "secondhand.json");
@@ -85,273 +85,27 @@ function createDefaultWallet(profileId: string, initialAvailable: number, nowIso
 }
 
 export function createSeedState(nowMs = Date.now()): AppDatabaseState {
-  const dayMs = 86_400_000;
   const nowIso = new Date(nowMs).toISOString();
-
-  const virtualProfiles: Profile[] = [
-    {
-      id: "seller-mai",
-      displayName: "Chị Mai (Đối tác ảo)",
-      identifier: "virtual-mai@cho-nha-minh.local",
-      method: "virtual",
-      district: "Cầu Giấy",
-      isVirtual: true,
-      createdAt: new Date(nowMs - 14 * dayMs).toISOString(),
-      deletedAt: null,
-    },
-    {
-      id: "seller-an",
-      displayName: "Anh An (Đối tác ảo)",
-      identifier: "virtual-an@cho-nha-minh.local",
-      method: "virtual",
-      district: "Đống Đa",
-      isVirtual: true,
-      createdAt: new Date(nowMs - 13 * dayMs).toISOString(),
-      deletedAt: null,
-    },
-    {
-      id: "seller-linh",
-      displayName: "Linh (Đối tác ảo)",
-      identifier: "virtual-linh@cho-nha-minh.local",
-      method: "virtual",
-      district: "Ba Đình",
-      isVirtual: true,
-      createdAt: new Date(nowMs - 12 * dayMs).toISOString(),
-      deletedAt: null,
-    },
-    {
-      id: "buyer-minh",
-      displayName: "Minh (Đối tác ảo)",
-      identifier: "virtual-minh@cho-nha-minh.local",
-      method: "virtual",
-      district: "Thanh Xuân",
-      isVirtual: true,
-      createdAt: new Date(nowMs - 11 * dayMs).toISOString(),
-      deletedAt: null,
-    },
-    {
-      id: "buyer-ha",
-      displayName: "Hà (Đối tác ảo)",
-      identifier: "virtual-ha@cho-nha-minh.local",
-      method: "virtual",
-      district: "Hai Bà Trưng",
-      isVirtual: true,
-      createdAt: new Date(nowMs - 10 * dayMs).toISOString(),
-      deletedAt: null,
-    },
-  ];
-
-  const seedItems: Array<{
-    title: string;
-    price: number;
-    category: Category;
-    district: District;
-    condition: "Còn mới" | "Đã sử dụng";
-    sellerIdx: number;
-    ageDays: number;
-  }> = [
-    {
-      title: "Đèn bàn học chống cận Rạng Đông",
-      price: 180000,
-      category: "Trang trí & đồ dùng nhà cửa",
-      district: "Cầu Giấy",
-      condition: "Đã sử dụng",
-      sellerIdx: 0,
-      ageDays: 8,
-    },
-    {
-      title: "Ghế gỗ sồi thấp để ban công",
-      price: 250000,
-      category: "Nội thất",
-      district: "Đống Đa",
-      condition: "Đã sử dụng",
-      sellerIdx: 1,
-      ageDays: 9,
-    },
-    {
-      title: "Kệ sách gỗ thông 3 tầng tháo lắp",
-      price: 300000,
-      category: "Nội thất",
-      district: "Ba Đình",
-      condition: "Đã sử dụng",
-      sellerIdx: 2,
-      ageDays: 10,
-    },
-    {
-      title: "Bình giữ nhiệt Lock&Lock 500ml",
-      price: 120000,
-      category: "Nhà bếp",
-      district: "Thanh Xuân",
-      condition: "Còn mới",
-      sellerIdx: 0,
-      ageDays: 3,
-    },
-    {
-      title: "Nồi inox 3 đáy size 24cm Sunhouse",
-      price: 160000,
-      category: "Nhà bếp",
-      district: "Hai Bà Trưng",
-      condition: "Đã sử dụng",
-      sellerIdx: 1,
-      ageDays: 5,
-    },
-    {
-      title: "Bàn làm việc 1m2 mặt gỗ chân sắt",
-      price: 450000,
-      category: "Nội thất",
-      district: "Tây Hồ",
-      condition: "Đã sử dụng",
-      sellerIdx: 2,
-      ageDays: 11,
-    },
-    {
-      title: "Túi tote vải canvas có khóa kéo",
-      price: 90000,
-      category: "Thời trang & phụ kiện",
-      district: "Cầu Giấy",
-      condition: "Còn mới",
-      sellerIdx: 0,
-      ageDays: 4,
-    },
-    {
-      title: "Máy xay sinh tố cầm tay Philips",
-      price: 280000,
-      category: "Đồ gia dụng",
-      district: "Đống Đa",
-      condition: "Đã sử dụng",
-      sellerIdx: 1,
-      ageDays: 6,
-    },
-    {
-      title: "Bộ 6 cốc thủy tinh chịu nhiệt",
-      price: 80000,
-      category: "Nhà bếp",
-      district: "Ba Đình",
-      condition: "Còn mới",
-      sellerIdx: 2,
-      ageDays: 2,
-    },
-    {
-      title: "Giá phơi quần áo chữ A gấp gọn",
-      price: 150000,
-      category: "Trang trí & đồ dùng nhà cửa",
-      district: "Thanh Xuân",
-      condition: "Đã sử dụng",
-      sellerIdx: 0,
-      ageDays: 7,
-    },
-    {
-      title: "Vợt cầu lông Yonex kèm bao vải",
-      price: 220000,
-      category: "Thể thao & dã ngoại",
-      district: "Hai Bà Trưng",
-      condition: "Đã sử dụng",
-      sellerIdx: 1,
-      ageDays: 8,
-    },
-    {
-      title: "Thảm tập yoga TPE 6mm kèm dây buộc",
-      price: 100000,
-      category: "Thể thao & dã ngoại",
-      district: "Tây Hồ",
-      condition: "Còn mới",
-      sellerIdx: 2,
-      ageDays: 1,
-    },
-  ];
-
-  const listings: Listing[] = seedItems.map((item, idx) => {
-    const seller = virtualProfiles[item.sellerIdx];
-    const createdAt = new Date(nowMs - item.ageDays * dayMs).toISOString();
-    return {
-      id: `lst_seed_${idx + 1}`,
-      sellerId: seller.id,
-      sellerName: seller.displayName,
-      sellerIsVirtual: true,
-      title: item.title,
-      description: `Món mẫu khu vực ${item.district}. Tình trạng ${item.condition.toLowerCase()}, giữ gìn sạch sẽ. Người mua kiểm tra kỹ lúc nhận trước khi xác nhận hoàn tất.`,
-      price: item.price,
-      category: item.category,
-      condition: item.condition,
-      district: item.district,
-      negotiable: true,
-      imageUrl: "",
-      status: "available",
-      confirmedAt: new Date(nowMs - Math.max(1, item.ageDays - 1) * dayMs).toISOString(),
-      urgentFair: idx % 4 === 0,
-      allowFairRec: true,
-      fairDismissedUntil: null,
-      createdAt,
-      updatedAt: createdAt,
-      deletedAt: null,
-    };
-  });
-
-  const wantedPosts: WantedPost[] = [
-    {
-      id: "w_seed_1",
-      posterId: "buyer-ha",
-      posterName: "Hà (Đối tác ảo)",
-      title: "Cần tìm kệ sách gỗ nhỏ gọn 3 tầng",
-      description:
-        "Mình đang dọn phòng trọ khu Cầu Giấy, muốn tìm kệ sách cao dưới 1m còn chắc chắn, ưu tiên lấy trực tiếp.",
-      budget: 350000,
-      district: "Cầu Giấy",
-      status: "open",
-      createdAt: new Date(nowMs - 3_600_000).toISOString(),
-      updatedAt: new Date(nowMs - 3_600_000).toISOString(),
-      deletedAt: null,
-    },
-    {
-      id: "w_seed_2",
-      posterId: "buyer-minh",
-      posterName: "Minh (Đối tác ảo)",
-      title: "Tìm nồi cơm điện nhỏ 1–1.2 lít còn dùng tốt",
-      description: "Cần nồi sạch sẽ cho 1–2 người ăn quanh Thanh Xuân hoặc Đống Đa.",
-      budget: 300000,
-      district: "Thanh Xuân",
-      status: "open",
-      createdAt: new Date(nowMs - 2 * 3_600_000).toISOString(),
-      updatedAt: new Date(nowMs - 2 * 3_600_000).toISOString(),
-      deletedAt: null,
-    },
-  ];
-
-  const messages: ChatMessage[] = [
-    {
-      id: "msg_seed_1",
-      listingId: "lst_seed_1",
-      wantedId: null,
-      peerId: "seller-mai",
-      senderId: "seller-mai",
-      senderName: "Chị Mai (Đối tác ảo)",
-      senderIsVirtual: true,
-      text: "Chào bạn, đèn vẫn sáng đều hai chế độ. Bạn cần xem thêm góc nào cứ nhắn mình hoặc bấm nút giả lập đối tác ảo để thử quy trình mua nhé.",
-      imageUrl: "",
-      createdAt: new Date(nowMs - 5_400_000).toISOString(),
-      deletedAt: null,
-    },
-  ];
 
   return {
     settings: {
       id: "default",
-      shopName: "Chợ Nhà Mình",
+      shopName: "Sạp đồ Si",
       announcement:
-        "Sàn đồ cũ 2nd hand Hà Nội (6 quận nội thành) · Tiền hàng được giữ đến khi bạn xác nhận đã nhận và kiểm tra món.",
+        "Giao dịch quanh khu · Chỉ giữ tiền khi người bán nhận đề nghị · Phí bảo vệ 0đ (Beta)",
       bankName: "Vietcombank (Tài khoản nhận nạp ví mẫu)",
       bankAccountNumber: "0011001234567",
-      bankAccountName: "CHO NHA MINH HA NOI",
+      bankAccountName: "SAP DO SI HA NOI",
       qrImageUrl: "",
       updatedAt: nowIso,
     },
-    profiles: virtualProfiles,
-    wallets: virtualProfiles.map((p) => createDefaultWallet(p.id, 1_500_000, nowIso)),
+    profiles: [],
+    wallets: [],
     walletTopups: [],
-    listings,
+    listings: [],
     savedListings: [],
-    wantedPosts,
-    messages,
+    wantedPosts: [],
+    messages: [],
     offers: [],
     orders: [],
     serviceRequests: [],
@@ -364,6 +118,7 @@ export function createSeedState(nowMs = Date.now()): AppDatabaseState {
 async function ensureLocalDirs() {
   await fs.mkdir(LOCAL_DATA_DIR, { recursive: true });
   await fs.mkdir(path.join(LOCAL_UPLOADS_DIR, "listings"), { recursive: true });
+  await fs.mkdir(path.join(LOCAL_UPLOADS_DIR, "wanted"), { recursive: true });
   await fs.mkdir(path.join(LOCAL_UPLOADS_DIR, "chat"), { recursive: true });
   await fs.mkdir(path.join(LOCAL_UPLOADS_DIR, "handover"), { recursive: true });
   await fs.mkdir(path.join(LOCAL_UPLOADS_DIR, "qr"), { recursive: true });
@@ -451,6 +206,12 @@ function mapTopupFromDb(row: Record<string, unknown>): WalletTopup {
 }
 
 function mapListingFromDb(row: Record<string, unknown>): Listing {
+  const imageUrl = String(row.image_url ?? "");
+  const rawUrls = Array.isArray(row.image_urls)
+    ? (row.image_urls as unknown[]).map((u) => String(u ?? "").trim()).filter(Boolean)
+    : [];
+  const imageUrls =
+    rawUrls.length > 0 ? rawUrls : imageUrl ? [imageUrl] : [];
   return {
     id: String(row.id),
     sellerId: String(row.seller_id),
@@ -462,8 +223,10 @@ function mapListingFromDb(row: Record<string, unknown>): Listing {
     category: row.category as Category,
     condition: (row.condition as Listing["condition"]) ?? "Đã sử dụng",
     district: (row.district as District) ?? "Cầu Giấy",
+    meetupSpot: String(row.meetup_spot ?? ""),
     negotiable: Boolean(row.negotiable),
-    imageUrl: String(row.image_url ?? ""),
+    imageUrl: imageUrls[0] ?? imageUrl,
+    imageUrls,
     status: (row.status as Listing["status"]) ?? "available",
     confirmedAt: String(row.confirmed_at),
     urgentFair: Boolean(row.urgent_fair),
@@ -484,6 +247,8 @@ function mapWantedFromDb(row: Record<string, unknown>): WantedPost {
     description: String(row.description),
     budget: Number(row.budget),
     district: (row.district as District) ?? "Cầu Giấy",
+    meetupSpot: String(row.meetup_spot ?? ""),
+    imageUrl: String(row.image_url ?? ""),
     status: (row.status as WantedPost["status"]) ?? "open",
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
@@ -508,6 +273,7 @@ function mapMessageFromDb(row: Record<string, unknown>): ChatMessage {
 }
 
 function mapOfferFromDb(row: Record<string, unknown>): Offer {
+  const fundingDeadlineAt = (row.funding_deadline_at as string | null) ?? null;
   return {
     id: String(row.id),
     buyerId: String(row.buyer_id),
@@ -522,6 +288,8 @@ function mapOfferFromDb(row: Record<string, unknown>): Offer {
     withdrawReason: (row.withdraw_reason as string | null) ?? null,
     orderId: (row.order_id as string | null) ?? null,
     snapshots: (row.snapshots as Offer["snapshots"]) ?? [],
+    needsTopup: Boolean(fundingDeadlineAt),
+    fundingDeadlineAt,
     expiresAt: String(row.expires_at),
     history: (row.history as Offer["history"]) ?? [],
     createdAt: String(row.created_at),
@@ -632,14 +400,14 @@ function mapLedgerFromDb(row: Record<string, unknown>): LedgerEntry {
 }
 
 async function seedSupabaseIfEmpty(client: SupabaseClient): Promise<AppDatabaseState | null> {
-  const { data: existingProfiles, error } = await client
-    .from("profiles")
+  const { data: existingSettings, error } = await client
+    .from("shop_settings")
     .select("id")
     .limit(1);
   if (error) {
     throw new Error(`Lỗi kết nối Supabase: ${error.message}`);
   }
-  if (existingProfiles && existingProfiles.length > 0) {
+  if (existingSettings && existingSettings.length > 0) {
     return null;
   }
 
@@ -727,8 +495,15 @@ async function readSupabaseState(client: SupabaseClient): Promise<AppDatabaseSta
 
   const seed = createSeedState();
 
+  const settingsData = settingsRes.data
+    ? mapSettingsFromDb(settingsRes.data)
+    : seed.settings;
+  if (settingsData.shopName === "Chợ Nhà Mình") {
+    settingsData.shopName = "Sạp đồ Si";
+  }
+
   return {
-    settings: settingsRes.data ? mapSettingsFromDb(settingsRes.data) : seed.settings,
+    settings: settingsData,
     profiles: (profilesRes.data ?? []).map(mapProfileFromDb),
     wallets: (walletsRes.data ?? []).map(mapWalletFromDb),
     walletTopups: (topupsRes.data ?? []).map(mapTopupFromDb),
@@ -750,8 +525,32 @@ async function readSupabaseState(client: SupabaseClient): Promise<AppDatabaseSta
   };
 }
 
+async function upsertWithFallback(
+  client: SupabaseClient,
+  table: string,
+  fullRows: Record<string, unknown>[],
+  legacyRows: Record<string, unknown>[],
+  options?: { onConflict?: string }
+): Promise<void> {
+  if (fullRows.length === 0) return;
+  const { error } = await client.from(table).upsert(fullRows, options);
+  if (!error) return;
+
+  const isMissingColumn =
+    error.code === "PGRST204" ||
+    error.code === "42703" ||
+    /column/i.test(error.message ?? "");
+
+  if (isMissingColumn) {
+    const fallback = await client.from(table).upsert(legacyRows, options);
+    if (!fallback.error) return;
+    throw new Error(`Lỗi ghi bảng ${table}: ${fallback.error.message}`);
+  }
+  throw new Error(`Lỗi ghi bảng ${table}: ${error.message}`);
+}
+
 async function syncStateToSupabase(client: SupabaseClient, state: AppDatabaseState): Promise<void> {
-  await client.from("shop_settings").upsert({
+  const { error: settingsError } = await client.from("shop_settings").upsert({
     id: state.settings.id,
     shop_name: state.settings.shopName,
     announcement: state.settings.announcement,
@@ -761,9 +560,24 @@ async function syncStateToSupabase(client: SupabaseClient, state: AppDatabaseSta
     qr_image_url: state.settings.qrImageUrl,
     updated_at: state.settings.updatedAt,
   });
+  if (settingsError) {
+    throw new Error(`Lỗi cập nhật shop_settings: ${settingsError.message}`);
+  }
 
   if (state.profiles.length > 0) {
-    await client.from("profiles").upsert(
+    await upsertWithFallback(
+      client,
+      "profiles",
+      state.profiles.map((p) => ({
+        id: p.id,
+        display_name: p.displayName,
+        identifier: p.identifier,
+        method: p.method,
+        district: p.district,
+        is_virtual: p.isVirtual,
+        created_at: p.createdAt,
+        deleted_at: p.deletedAt,
+      })),
       state.profiles.map((p) => ({
         id: p.id,
         display_name: p.displayName,
@@ -778,7 +592,22 @@ async function syncStateToSupabase(client: SupabaseClient, state: AppDatabaseSta
   }
 
   if (state.wallets.length > 0) {
-    await client.from("wallets").upsert(
+    await upsertWithFallback(
+      client,
+      "wallets",
+      state.wallets.map((w) => ({
+        profile_id: w.profileId,
+        available: w.available,
+        held_offers: w.heldOffers,
+        held_orders: w.heldOrders,
+        seller_earnings: w.sellerEarnings,
+        seller_earnings_virtual: w.sellerEarningsVirtual,
+        platform_fees: w.platformFees,
+        shipping_paid: w.shippingPaid,
+        refund_pending: w.refundPending,
+        refund_paid: w.refundPaid,
+        updated_at: w.updatedAt,
+      })),
       state.wallets.map((w) => ({
         profile_id: w.profileId,
         available: w.available,
@@ -796,7 +625,22 @@ async function syncStateToSupabase(client: SupabaseClient, state: AppDatabaseSta
   }
 
   if (state.walletTopups.length > 0) {
-    await client.from("wallet_topups").upsert(
+    await upsertWithFallback(
+      client,
+      "wallet_topups",
+      state.walletTopups.map((t) => ({
+        id: t.id,
+        profile_id: t.profileId,
+        profile_name: t.profileName,
+        amount: t.amount,
+        proof_image_path: t.proofImagePath,
+        bill_status: t.billStatus,
+        bill_note: t.billNote,
+        is_sandbox_credit: t.isSandboxCredit,
+        created_at: t.createdAt,
+        reviewed_at: t.reviewedAt,
+        deleted_at: t.deletedAt,
+      })),
       state.walletTopups.map((t) => ({
         id: t.id,
         profile_id: t.profileId,
@@ -814,7 +658,33 @@ async function syncStateToSupabase(client: SupabaseClient, state: AppDatabaseSta
   }
 
   if (state.listings.length > 0) {
-    await client.from("listings").upsert(
+    await upsertWithFallback(
+      client,
+      "listings",
+      state.listings.map((l) => ({
+        id: l.id,
+        seller_id: l.sellerId,
+        seller_name: l.sellerName,
+        seller_is_virtual: l.sellerIsVirtual,
+        title: l.title,
+        description: l.description,
+        price: l.price,
+        category: l.category,
+        condition: l.condition,
+        district: l.district,
+        meetup_spot: l.meetupSpot,
+        negotiable: l.negotiable,
+        image_url: l.imageUrl,
+        image_urls: l.imageUrls,
+        status: l.status,
+        confirmed_at: l.confirmedAt,
+        urgent_fair: l.urgentFair,
+        allow_fair_rec: l.allowFairRec,
+        fair_dismissed_until: l.fairDismissedUntil,
+        created_at: l.createdAt,
+        updated_at: l.updatedAt,
+        deleted_at: l.deletedAt,
+      })),
       state.listings.map((l) => ({
         id: l.id,
         seller_id: l.sellerId,
@@ -841,7 +711,15 @@ async function syncStateToSupabase(client: SupabaseClient, state: AppDatabaseSta
   }
 
   if (state.savedListings.length > 0) {
-    await client.from("saved_listings").upsert(
+    await upsertWithFallback(
+      client,
+      "saved_listings",
+      state.savedListings.map((s) => ({
+        profile_id: s.profileId,
+        listing_id: s.listingId,
+        created_at: s.createdAt,
+        deleted_at: s.deletedAt,
+      })),
       state.savedListings.map((s) => ({
         profile_id: s.profileId,
         listing_id: s.listingId,
@@ -853,7 +731,24 @@ async function syncStateToSupabase(client: SupabaseClient, state: AppDatabaseSta
   }
 
   if (state.wantedPosts.length > 0) {
-    await client.from("wanted_posts").upsert(
+    await upsertWithFallback(
+      client,
+      "wanted_posts",
+      state.wantedPosts.map((w) => ({
+        id: w.id,
+        poster_id: w.posterId,
+        poster_name: w.posterName,
+        title: w.title,
+        description: w.description,
+        budget: w.budget,
+        district: w.district,
+        meetup_spot: w.meetupSpot,
+        image_url: w.imageUrl,
+        status: w.status,
+        created_at: w.createdAt,
+        updated_at: w.updatedAt,
+        deleted_at: w.deletedAt,
+      })),
       state.wantedPosts.map((w) => ({
         id: w.id,
         poster_id: w.posterId,
@@ -871,7 +766,22 @@ async function syncStateToSupabase(client: SupabaseClient, state: AppDatabaseSta
   }
 
   if (state.messages.length > 0) {
-    await client.from("messages").upsert(
+    await upsertWithFallback(
+      client,
+      "messages",
+      state.messages.map((m) => ({
+        id: m.id,
+        listing_id: m.listingId,
+        wanted_id: m.wantedId,
+        peer_id: m.peerId,
+        sender_id: m.senderId,
+        sender_name: m.senderName,
+        sender_is_virtual: m.senderIsVirtual,
+        text: m.text,
+        image_url: m.imageUrl,
+        created_at: m.createdAt,
+        deleted_at: m.deletedAt,
+      })),
       state.messages.map((m) => ({
         id: m.id,
         listing_id: m.listingId,
@@ -889,7 +799,30 @@ async function syncStateToSupabase(client: SupabaseClient, state: AppDatabaseSta
   }
 
   if (state.offers.length > 0) {
-    await client.from("offers").upsert(
+    await upsertWithFallback(
+      client,
+      "offers",
+      state.offers.map((o) => ({
+        id: o.id,
+        buyer_id: o.buyerId,
+        buyer_name: o.buyerName,
+        seller_id: o.sellerId,
+        seller_name: o.sellerName,
+        listing_ids: o.listingIds,
+        primary_listing_id: o.primaryListingId,
+        amount: o.amount,
+        counter_amount: o.counterAmount,
+        status: o.status,
+        withdraw_reason: o.withdrawReason,
+        order_id: o.orderId,
+        snapshots: o.snapshots,
+        funding_deadline_at: o.fundingDeadlineAt ?? null,
+        expires_at: o.expiresAt,
+        history: o.history,
+        created_at: o.createdAt,
+        updated_at: o.updatedAt,
+        deleted_at: o.deletedAt,
+      })),
       state.offers.map((o) => ({
         id: o.id,
         buyer_id: o.buyerId,
@@ -1061,6 +994,7 @@ export async function mutateDatabaseState<T>(
 function extensionFromMime(mimeType: string): string {
   if (mimeType === "image/webp") return "webp";
   if (mimeType === "image/png") return "png";
+  if (mimeType === "image/avif") return "avif";
   return "jpg";
 }
 

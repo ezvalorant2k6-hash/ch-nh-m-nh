@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Be_Vietnam_Pro } from "next/font/google";
+import { Be_Vietnam_Pro, Space_Grotesk } from "next/font/google";
 import { Toaster } from "sonner";
 import "./globals.css";
 
@@ -10,16 +10,23 @@ const beVietnamPro = Be_Vietnam_Pro({
   variable: "--font-be-vietnam",
 });
 
+const spaceGrotesk = Space_Grotesk({
+  subsets: ["latin", "vietnamese"],
+  weight: ["500", "600", "700"],
+  display: "swap",
+  variable: "--font-space-grotesk",
+});
+
 export const metadata: Metadata = {
-  title: "Chợ Nhà Mình — Sàn đồ cũ Hà Nội gần gũi & rõ ràng",
+  title: "Sạp đồ Si — Đồ cũ quanh khu, giao dịch an toàn",
   description:
-    "Sàn mua bán và trao đổi đồ 2nd hand khu vực nội thành Hà Nội: đăng món gọn, bảng cần mua, chat thương lượng giữ tiền rõ ràng, ví duyệt bill và gửi hộ khi đã chốt đơn.",
+    "Sàn mua bán và trao đổi đồ cũ siêu cục bộ tại 6 quận nội thành Hà Nội: đăng món gọn, bảng cần mua, nhắn thương lượng và giữ tiền an toàn đến khi kiểm tra hàng.",
 };
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#2e6f40",
+  themeColor: "#E85D2A",
 };
 
 export default function RootLayout({
@@ -28,8 +35,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="vi" className={beVietnamPro.variable}>
-      <body className="min-h-dvh bg-[#FAF6EF] text-[#2C241E] antialiased selection:bg-[#2E6F40] selection:text-white font-sans">
+    <html lang="vi" className={`${beVietnamPro.variable} ${spaceGrotesk.variable}`}>
+      <body className="min-h-dvh bg-[#FFFFFF] text-[#18181B] antialiased selection:bg-[#E85D2A] selection:text-white font-sans">
         {children}
         <Toaster
           position="top-center"
@@ -37,6 +44,7 @@ export default function RootLayout({
           toastOptions={{
             style: {
               fontFamily: "var(--font-sans)",
+              borderRadius: "8px",
             },
           }}
         />

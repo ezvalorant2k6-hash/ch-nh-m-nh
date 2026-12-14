@@ -30,8 +30,9 @@ export async function POST(req: NextRequest) {
     let categoryRaw = "";
     let conditionRaw = "";
     let districtRaw = "";
+    let meetupSpot = "";
     let negotiable = true;
-    let imageUrl = "";
+    const imageUrls: string[] = [];
 
     if (contentType.includes("multipart/form-data")) {
       const form = await req.formData();
@@ -41,14 +42,21 @@ export async function POST(req: NextRequest) {
       categoryRaw = String(form.get("category") ?? "");
       conditionRaw = String(form.get("condition") ?? "");
       districtRaw = String(form.get("district") ?? "");
+      meetupSpot = String(form.get("meetupSpot") ?? "").trim().slice(0, 120);
       negotiable = String(form.get("negotiable") ?? "true") !== "false";
 
-      const file = form.get("image");
-      if (file instanceof File && file.size > 0) {
+      const files = [...form.getAll("images"), ...form.getAll("image")].filter(
+        (entry): entry is File => entry instanceof File && entry.size > 0
+      );
+      if (files.length > 5) {
+        return jsonError("Mỗi món chỉ đăng tối đa 5 ảnh.");
+      }
+      for (const file of files) {
         if (file.size > 4 * 1024 * 1024) {
-          return jsonError("Ảnh món sau nén cần nhỏ hơn 4MB.");
+          return jsonError("Mỗi ảnh món cần nhỏ hơn 4MB.");
         }
-        imageUrl = await savePublicUpload("listings", file);
+        const uploadedUrl = await savePublicUpload("listings", file);
+        imageUrls.push(uploadedUrl);
       }
     } else {
       const body = (await req.json()) as Record<string, unknown>;
@@ -58,8 +66,19 @@ export async function POST(req: NextRequest) {
       categoryRaw = String(body.category ?? "");
       conditionRaw = String(body.condition ?? "");
       districtRaw = String(body.district ?? "");
+      meetupSpot = String(body.meetupSpot ?? "").trim().slice(0, 120);
       negotiable = body.negotiable !== false;
-      imageUrl = typeof body.imageUrl === "string" ? body.imageUrl.trim() : "";
+
+      if (Array.isArray(body.imageUrls)) {
+        for (const raw of body.imageUrls.slice(0, 5)) {
+          if (typeof raw === "string" && raw.trim()) {
+            imageUrls.push(raw.trim());
+          }
+        }
+      }
+      if (typeof body.imageUrl === "string" && body.imageUrl.trim() && !imageUrls.includes(body.imageUrl.trim())) {
+        imageUrls.unshift(body.imageUrl.trim());
+      }
     }
 
     if (title.length < 3 || title.length > 120) {
@@ -86,8 +105,10 @@ export async function POST(req: NextRequest) {
         category: normalizeCategory(categoryRaw),
         condition: normalizeCondition(conditionRaw),
         district: normalizeDistrict(districtRaw || user.district),
+        meetupSpot,
         negotiable,
-        imageUrl,
+        imageUrl: imageUrls[0] ?? "",
+        imageUrls: imageUrls.slice(0, 5),
         status: "available",
         confirmedAt: nowIso,
         urgentFair: false,

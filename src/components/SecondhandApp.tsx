@@ -1,60 +1,73 @@
 "use client";
 
-import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import {
-  Bookmark,
-  ChevronDown,
-  ClipboardList,
-  Compass,
-  History,
-  LogOut,
-  MessageCircle,
-  Package,
-  Plus,
-  SearchCheck,
-  Shield,
-  Sparkles,
-  Store,
-  User,
-  Wallet as WalletIcon,
-} from "lucide-react";
+import { Flag } from "lucide-react";
 import { toast } from "sonner";
-import { formatVND } from "@/lib/format";
+import { AppHeader, type AppNavRoute } from "@/components/AppHeader";
 import { AuthDialog } from "@/components/AuthDialog";
 import { BrowseView } from "@/components/BrowseView";
 import { ChatOffersView, type ActiveChatTarget } from "@/components/ChatOffersView";
-import { FairView } from "@/components/FairView";
-import { ListingDetailDialog } from "@/components/ListingDetailDialog";
 import { ListingFormDialog } from "@/components/ListingFormDialog";
+import { MobileBottomNav } from "@/components/MobileBottomNav";
+import { NativeDialog } from "@/components/NativeDialog";
 import { OrdersView } from "@/components/OrdersView";
 import { ProfileListsView, type AccountSubSection } from "@/components/ProfileListsView";
-import { ServicesView } from "@/components/ServicesView";
 import { WalletView } from "@/components/WalletView";
 import { WantedView } from "@/components/WantedView";
-import type { BootstrapPayload, Listing, WantedPost } from "@/types/secondhand";
+import type { BootstrapPayload, District, Listing, WantedPost } from "@/types/secondhand";
 
-type MainRoute =
-  | "browse"
-  | "wanted"
-  | "chat"
-  | "orders"
-  | "fair"
-  | "wallet"
-  | "services"
-  | "account";
+const VALID_TABS = new Set<AppNavRoute>([
+  "browse",
+  "wanted",
+  "chat",
+  "orders",
+  "wallet",
+  "account",
+]);
 
 export function SecondhandApp({ initialData }: { initialData: BootstrapPayload }) {
   const [data, setData] = useState<BootstrapPayload>(initialData);
-  const [route, setRoute] = useState<MainRoute>("browse");
+  const [route, setRoute] = useState<AppNavRoute>("browse");
   const [accountSection, setAccountSection] = useState<AccountSubSection>("profile");
-  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedDistrict, setSelectedDistrict] = useState<District | "ALL">("ALL");
 
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
   const [formDialogOpen, setFormDialogOpen] = useState(false);
   const [editingListing, setEditingListing] = useState<Listing | null>(null);
-  const [selectedListing, setSelectedListing] = useState<Listing | null>(null);
   const [activeChatTarget, setActiveChatTarget] = useState<ActiveChatTarget | null>(null);
+
+  const [feedbackDialogOpen, setFeedbackDialogOpen] = useState(false);
+  const [feedbackText, setFeedbackText] = useState("");
+  const [sendingFeedback, setSendingFeedback] = useState(false);
+
+  // Đồng bộ URL query khi điều hướng từ trang chi tiết /items/[id] về /
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const tabParam = params.get("tab") as AppNavRoute | null;
+    if (tabParam && VALID_TABS.has(tabParam)) {
+      setRoute(tabParam);
+    }
+    const sectionParam = params.get("section") as AccountSubSection | null;
+    if (
+      sectionParam &&
+      ["profile", "my-listings", "saved", "history"].includes(sectionParam)
+    ) {
+      setAccountSection(sectionParam);
+    }
+    const kindParam = params.get("kind");
+    const idParam = params.get("id");
+    const peerParam = params.get("peerId");
+    if ((kindParam === "listing" || kindParam === "wanted") && idParam && peerParam) {
+      setActiveChatTarget({ kind: kindParam, id: idParam, peerId: peerParam });
+      setRoute("chat");
+    }
+    const qParam = params.get("q");
+    if (qParam) setSearchQuery(qParam);
+    const distParam = params.get("district") as District | null;
+    if (distParam) setSelectedDistrict(distParam);
+  }, []);
 
   const refreshData = useCallback(async () => {
     try {
@@ -66,12 +79,6 @@ export function SecondhandApp({ initialData }: { initialData: BootstrapPayload }
       // Giữ trạng thái hiện tại nếu mạng chập chờn
     }
   }, []);
-
-  useEffect(() => {
-    if (!selectedListing) return;
-    const latest = data.listings.find((l) => l.id === selectedListing.id) ?? null;
-    if (latest) setSelectedListing(latest);
-  }, [data.listings, selectedListing]);
 
   async function handleToggleSave(listingId: string) {
     if (!data.currentUser) {
@@ -97,15 +104,6 @@ export function SecondhandApp({ initialData }: { initialData: BootstrapPayload }
     setFormDialogOpen(true);
   }
 
-  function handleStartChatListing(listing: Listing) {
-    setActiveChatTarget({
-      kind: "listing",
-      id: listing.id,
-      peerId: listing.sellerId,
-    });
-    setRoute("chat");
-  }
-
   function handleStartChatWanted(post: WantedPost) {
     setActiveChatTarget({
       kind: "wanted",
@@ -117,241 +115,110 @@ export function SecondhandApp({ initialData }: { initialData: BootstrapPayload }
 
   async function handleLogout() {
     await fetch("/api/auth/session", { method: "DELETE" });
-    setAccountMenuOpen(false);
     toast.info("Đã đăng xuất khỏi phiên hiện tại.");
     await refreshData();
+  }
+
+  function handleHeaderSearchChange(value: string) {
+    setSearchQuery(value);
+    if (route !== "browse") setRoute("browse");
+  }
+
+  function handleHeaderDistrictChange(value: District | "ALL") {
+    setSelectedDistrict(value);
+    if (route !== "browse") setRoute("browse");
+  }
+
+  function handleNavigate(nextRoute: AppNavRoute, accountSub?: AccountSubSection) {
+    setRoute(nextRoute);
+    if (accountSub) setAccountSection(accountSub);
+  }
+
+  function handleQuickFeedbackClick() {
+    if (data.feedbackFormUrl) {
+      const sep = data.feedbackFormUrl.includes("?") ? "&" : "?";
+      const screenLabel = encodeURIComponent(route);
+      const userLabel = encodeURIComponent(data.currentUser?.id ?? "guest");
+      window.open(
+        `${data.feedbackFormUrl}${sep}screen=${screenLabel}&user=${userLabel}`,
+        "_blank",
+        "noopener,noreferrer"
+      );
+      return;
+    }
+    setFeedbackDialogOpen(true);
+  }
+
+  async function handleSubmitFeedback(e: React.FormEvent) {
+    e.preventDefault();
+    const clean = feedbackText.trim();
+    if (clean.length < 5) {
+      toast.error("Vui lòng nhập nội dung góp ý ít nhất 5 ký tự.");
+      return;
+    }
+    setSendingFeedback(true);
+    try {
+      if (data.currentUser) {
+        const res = await fetch("/api/reports", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            kind: "user",
+            targetId: `feedback-${route}`,
+            reason: `[Góp ý màn ${route}] ${clean}`,
+          }),
+        });
+        if (!res.ok) {
+          toast.error("Không gửi được góp ý lúc này.");
+          return;
+        }
+      }
+      toast.success("Cảm ơn bạn đã góp ý cho Sạp đồ Si!");
+      setFeedbackText("");
+      setFeedbackDialogOpen(false);
+    } catch {
+      toast.error("Lỗi kết nối khi gửi góp ý.");
+    } finally {
+      setSendingFeedback(false);
+    }
   }
 
   const pendingOrdersCount = data.orders.filter(
     (o) => !["completed", "cancelled", "refunded"].includes(o.status)
   ).length;
 
-  const coreNavItems: Array<{
-    key: MainRoute;
-    label: string;
-    icon: React.ComponentType<{ className?: string }>;
-    badge?: number;
-  }> = [
-    { key: "browse", label: "Khám phá", icon: Compass },
-    { key: "wanted", label: "Cần mua", icon: SearchCheck },
-    { key: "chat", label: "Trao đổi", icon: MessageCircle },
-    {
-      key: "orders",
-      label: "Đơn của tôi",
-      icon: ClipboardList,
-      badge: pendingOrdersCount > 0 ? pendingOrdersCount : undefined,
-    },
-    { key: "fair", label: "Tối nay lên kệ", icon: Sparkles },
-  ];
-
   return (
-    <div className="min-h-dvh pb-20 lg:pb-10">
-      {/* Thanh điều hướng trên cùng: gọn 5 mục cốt lõi + popover tài khoản */}
-      <header className="sticky top-0 z-30 border-b border-[#E6DCCB] bg-[#FFFDF9]/95 backdrop-blur-xs">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-4 py-3">
-          <button
-            type="button"
-            onClick={() => setRoute("browse")}
-            className="flex shrink-0 items-center gap-2.5 text-left"
-          >
-            <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#2E6F40] text-white shadow-xs">
-              <Store className="h-5 w-5" />
-            </span>
-            <div>
-              <div className="whitespace-nowrap text-base font-bold leading-tight text-[#2C241E]">
-                {data.settings.shopName}
-              </div>
-              <div className="whitespace-nowrap text-[11px] font-medium text-[#6E6257]">
-                Sàn 2nd hand Hà Nội ·{" "}
-                {data.storageMode === "supabase" ? "Supabase" : "Chế độ thử cục bộ"}
-              </div>
-            </div>
-          </button>
+    <div className="flex min-h-dvh flex-col bg-[#FFFFFF] pb-20 lg:pb-0">
+      <AppHeader
+        shopName={data.settings.shopName}
+        activeRoute={route}
+        currentUser={data.currentUser}
+        wallet={data.wallet}
+        isAdmin={data.isAdmin}
+        searchQuery={searchQuery}
+        selectedDistrict={selectedDistrict}
+        pendingOrdersCount={pendingOrdersCount}
+        onSearchChange={handleHeaderSearchChange}
+        onDistrictChange={handleHeaderDistrictChange}
+        onNavigate={handleNavigate}
+        onOpenCreateListing={handleOpenCreateListing}
+        onOpenAuth={() => setAuthDialogOpen(true)}
+        onLogout={handleLogout}
+      />
 
-          {/* 5 mục điều hướng chính trên desktop */}
-          <nav aria-label="Điều hướng chính" className="hidden items-center gap-1 lg:flex">
-            {coreNavItems.map((item) => {
-              const Icon = item.icon;
-              const active = route === item.key;
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  onClick={() => setRoute(item.key)}
-                  className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-2xl px-3 py-2 text-sm font-semibold transition ${
-                    active
-                      ? "bg-[#E8F2EA] text-[#2E6F40]"
-                      : "text-[#5E5248] hover:bg-[#FAF6EF]"
-                  }`}
-                >
-                  <Icon className="h-4 w-4 shrink-0" />
-                  <span>{item.label}</span>
-                  {item.badge ? (
-                    <span className="rounded-full bg-[#B45309] px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
-                      {item.badge}
-                    </span>
-                  ) : null}
-                </button>
-              );
-            })}
-          </nav>
-
-          {/* Cụm thao tác phải: nút đăng món + popover tài khoản */}
-          <div className="relative flex shrink-0 items-center gap-2">
-            <button
-              type="button"
-              onClick={handleOpenCreateListing}
-              className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-2xl bg-[#2E6F40] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#245832] sm:inline-flex"
-            >
-              <Plus className="h-4 w-4" />
-              Đăng món
-            </button>
-
-            {data.currentUser ? (
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setAccountMenuOpen((o) => !o)}
-                  aria-expanded={accountMenuOpen}
-                  className="inline-flex items-center gap-2 rounded-2xl border border-[#DFD4C2] bg-white px-3 py-2 text-xs font-semibold text-[#2C241E] hover:bg-[#FAF6EF]"
-                >
-                  <User className="h-4 w-4 text-[#2E6F40]" />
-                  <span className="max-w-28 truncate">{data.currentUser.displayName}</span>
-                  <span className="hidden rounded-full bg-[#FAF6EF] px-2 py-0.5 text-[11px] font-bold text-[#B45309] tabular-nums sm:inline">
-                    {formatVND(data.wallet?.available ?? 0)}
-                  </span>
-                  <ChevronDown className="h-3.5 w-3.5 text-[#6E6257]" />
-                </button>
-
-                {accountMenuOpen ? (
-                  <div className="absolute right-0 mt-2 w-60 rounded-3xl border border-[#E6DCCB] bg-white p-2 shadow-xl">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRoute("wallet");
-                        setAccountMenuOpen(false);
-                      }}
-                      className="flex w-full items-center justify-between rounded-2xl px-3 py-2.5 text-left text-xs font-semibold hover:bg-[#FAF6EF]"
-                    >
-                      <span className="inline-flex items-center gap-2">
-                        <WalletIcon className="h-4 w-4 text-[#2E6F40]" /> Ví & Nạp bill
-                      </span>
-                      <span className="font-bold text-[#B45309] tabular-nums">
-                        {formatVND(data.wallet?.available ?? 0)}
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAccountSection("profile");
-                        setRoute("account");
-                        setAccountMenuOpen(false);
-                      }}
-                      className="flex w-full items-center gap-2 rounded-2xl px-3 py-2.5 text-left text-xs font-semibold hover:bg-[#FAF6EF]"
-                    >
-                      <User className="h-4 w-4 text-[#5E5248]" /> Hồ sơ cá nhân
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAccountSection("my-listings");
-                        setRoute("account");
-                        setAccountMenuOpen(false);
-                      }}
-                      className="flex w-full items-center gap-2 rounded-2xl px-3 py-2.5 text-left text-xs font-semibold hover:bg-[#FAF6EF]"
-                    >
-                      <Store className="h-4 w-4 text-[#5E5248]" /> Món đã đăng
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAccountSection("saved");
-                        setRoute("account");
-                        setAccountMenuOpen(false);
-                      }}
-                      className="flex w-full items-center gap-2 rounded-2xl px-3 py-2.5 text-left text-xs font-semibold hover:bg-[#FAF6EF]"
-                    >
-                      <Bookmark className="h-4 w-4 text-[#5E5248]" /> Đã lưu
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAccountSection("history");
-                        setRoute("account");
-                        setAccountMenuOpen(false);
-                      }}
-                      className="flex w-full items-center gap-2 rounded-2xl px-3 py-2.5 text-left text-xs font-semibold hover:bg-[#FAF6EF]"
-                    >
-                      <History className="h-4 w-4 text-[#5E5248]" /> Lịch sử mua / bán
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRoute("services");
-                        setAccountMenuOpen(false);
-                      }}
-                      className="flex w-full items-center gap-2 rounded-2xl px-3 py-2.5 text-left text-xs font-semibold hover:bg-[#FAF6EF]"
-                    >
-                      <Package className="h-4 w-4 text-[#2E6F40]" /> Gửi hộ & kho
-                    </button>
-
-                    <Link
-                      href="/admin"
-                      onClick={() => setAccountMenuOpen(false)}
-                      className="flex w-full items-center gap-2 rounded-2xl px-3 py-2.5 text-left text-xs font-semibold text-[#2E6F40] hover:bg-[#E8F2EA]"
-                    >
-                      <Shield className="h-4 w-4" /> Quản trị duyệt bill (/admin)
-                    </Link>
-
-                    <div className="my-1 border-t border-[#EFE7DA]" />
-
-                    <button
-                      type="button"
-                      onClick={handleLogout}
-                      className="flex w-full items-center gap-2 rounded-2xl px-3 py-2 text-left text-xs font-semibold text-[#B91C1C] hover:bg-[#FEF2F2]"
-                    >
-                      <LogOut className="h-4 w-4" /> Đăng xuất / Đổi người
-                    </button>
-                  </div>
-                ) : null}
-              </div>
-            ) : (
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setAuthDialogOpen(true)}
-                  className="rounded-2xl border border-[#2E6F40] bg-white px-3.5 py-2 text-xs font-semibold text-[#2E6F40] hover:bg-[#E8F2EA]"
-                >
-                  Đăng nhập
-                </button>
-                <Link
-                  href="/admin"
-                  className="hidden rounded-2xl border border-[#DFD4C2] bg-white px-3 py-2 text-xs font-semibold text-[#5E5248] hover:bg-[#FAF6EF] sm:inline-flex"
-                >
-                  /admin
-                </Link>
-              </div>
-            )}
-          </div>
-        </div>
-      </header>
-
-      {/* Nội dung chính */}
-      <main className="mx-auto max-w-6xl px-4 py-5">
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-5 md:px-6">
         {route === "browse" ? (
           <BrowseView
             listings={data.listings}
             savedIds={data.savedListingIds}
             currentUser={data.currentUser}
-            onOpenListing={(l) => setSelectedListing(l)}
-            onOpenCreateListing={handleOpenCreateListing}
+            query={searchQuery}
+            selectedDistrict={selectedDistrict}
+            onQueryChange={setSearchQuery}
+            onDistrictChange={setSelectedDistrict}
             onToggleSave={handleToggleSave}
             onGoWanted={() => setRoute("wanted")}
+            onOpenCreateListing={handleOpenCreateListing}
           />
         ) : null}
 
@@ -372,12 +239,15 @@ export function SecondhandApp({ initialData }: { initialData: BootstrapPayload }
             wantedPosts={data.wantedPosts}
             messages={data.messages}
             offers={data.offers}
+            orders={data.orders}
             virtualPartners={data.virtualPartners}
+            sandboxMode={data.sandboxMode}
             selectedTarget={activeChatTarget}
             onSelectTarget={setActiveChatTarget}
             onRequireLogin={() => setAuthDialogOpen(true)}
             onRefresh={refreshData}
             onGoOrders={() => setRoute("orders")}
+            onGoWallet={() => setRoute("wallet")}
           />
         ) : null}
 
@@ -386,18 +256,10 @@ export function SecondhandApp({ initialData }: { initialData: BootstrapPayload }
             currentUser={data.currentUser}
             orders={data.orders}
             reviews={data.reviews}
+            sandboxMode={data.sandboxMode}
             onRequireLogin={() => setAuthDialogOpen(true)}
             onRefresh={refreshData}
-          />
-        ) : null}
-
-        {route === "fair" ? (
-          <FairView
-            currentUser={data.currentUser}
-            listings={data.listings}
-            onRequireLogin={() => setAuthDialogOpen(true)}
-            onRefresh={refreshData}
-            onOpenCreateListing={handleOpenCreateListing}
+            onGoBrowse={() => setRoute("browse")}
           />
         ) : null}
 
@@ -408,16 +270,7 @@ export function SecondhandApp({ initialData }: { initialData: BootstrapPayload }
             settings={data.settings}
             topups={data.topups}
             ledger={data.ledger}
-            onRequireLogin={() => setAuthDialogOpen(true)}
-            onRefresh={refreshData}
-          />
-        ) : null}
-
-        {route === "services" ? (
-          <ServicesView
-            currentUser={data.currentUser}
-            orders={data.orders}
-            serviceRequests={data.serviceRequests}
+            sandboxMode={data.sandboxMode}
             onRequireLogin={() => setAuthDialogOpen(true)}
             onRefresh={refreshData}
           />
@@ -433,41 +286,33 @@ export function SecondhandApp({ initialData }: { initialData: BootstrapPayload }
               setEditingListing(l);
               setFormDialogOpen(true);
             }}
-            onOpenListing={(l) => setSelectedListing(l)}
             onToggleSave={handleToggleSave}
             onSwitchSection={setAccountSection}
+            onGoWallet={() => setRoute("wallet")}
+            onGoOrders={() => setRoute("orders")}
           />
         ) : null}
       </main>
 
-      {/* Thanh điều hướng dưới cùng trên mobile (.mobile-nav, 5 mục kèm icon SVG) */}
-      <nav
-        aria-label="Điều hướng di động"
-        className="mobile-nav fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-[#E6DCCB] bg-[#FFFDF9]/95 py-1.5 backdrop-blur-xs lg:hidden"
-      >
-        {coreNavItems.map((item) => {
-          const Icon = item.icon;
-          const active = route === item.key;
-          return (
-            <button
-              key={item.key}
-              type="button"
-              onClick={() => setRoute(item.key)}
-              className={`relative flex flex-col items-center justify-center gap-0.5 py-1 text-[10px] font-semibold ${
-                active ? "text-[#2E6F40]" : "text-[#6E6257]"
-              }`}
-            >
-              <Icon className="h-5 w-5 shrink-0" />
-              <span className="max-w-full px-1 text-center leading-tight">{item.label}</span>
-              {item.badge ? (
-                <span className="absolute top-0.5 right-3 rounded-full bg-[#B45309] px-1 text-[9px] font-bold text-white tabular-nums">
-                  {item.badge}
-                </span>
-              ) : null}
-            </button>
-          );
-        })}
-      </nav>
+      {/* Chân trang gọn + Góp ý nhanh */}
+      <footer className="mx-auto mt-6 flex w-full max-w-7xl flex-wrap items-center justify-between gap-2 border-t border-[#E7E5E4] px-4 py-4 text-xs text-[#71717A] md:px-6">
+        <span>Sạp đồ Si · Đồ cũ quanh 6 quận Hà Nội</span>
+        <button
+          type="button"
+          onClick={handleQuickFeedbackClick}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-3 py-1.5 font-medium text-[#18181B] transition hover:bg-[#F6F4EF]"
+        >
+          <Flag className="h-3.5 w-3.5 text-[#E85D2A]" />
+          Góp ý nhanh
+        </button>
+      </footer>
+
+      <MobileBottomNav
+        activeRoute={route}
+        pendingCount={pendingOrdersCount}
+        onNavigate={(next) => handleNavigate(next)}
+        onOpenCreateListing={handleOpenCreateListing}
+      />
 
       <AuthDialog
         open={authDialogOpen}
@@ -483,18 +328,48 @@ export function SecondhandApp({ initialData }: { initialData: BootstrapPayload }
         onSaved={refreshData}
       />
 
-      <ListingDetailDialog
-        listing={selectedListing}
-        allListings={data.listings}
-        currentUser={data.currentUser}
-        savedIds={data.savedListingIds}
-        reviews={data.reviews}
-        onClose={() => setSelectedListing(null)}
-        onRequireLogin={() => setAuthDialogOpen(true)}
-        onToggleSave={handleToggleSave}
-        onStartChat={handleStartChatListing}
-        onOfferCreated={refreshData}
-      />
+      <NativeDialog
+        open={feedbackDialogOpen}
+        onClose={() => setFeedbackDialogOpen(false)}
+        titleId="feedback-quick-title"
+        title="Góp ý nhanh cho Sạp đồ Si"
+        subtitle="Chia sẻ điều bạn thấy chưa tiện hoặc lỗi vừa gặp."
+        maxWidthClass="max-w-md"
+      >
+        <form onSubmit={handleSubmitFeedback} className="space-y-4">
+          <div>
+            <label htmlFor="quick-fb" className="mb-1.5 block text-xs font-semibold text-[#18181B]">
+              Nội dung góp ý (màn hình hiện tại: {route})
+            </label>
+            <textarea
+              id="quick-fb"
+              required
+              minLength={5}
+              rows={4}
+              value={feedbackText}
+              onChange={(e) => setFeedbackText(e.target.value)}
+              placeholder="Ví dụ: Nút gửi đề nghị khó bấm trên điện thoại, mình muốn thêm mục..."
+              className="w-full rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] px-3.5 py-2.5 text-sm text-[#18181B] outline-none focus:border-[#18181B] focus:bg-[#FFFFFF]"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setFeedbackDialogOpen(false)}
+              className="rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-4 py-2 text-xs font-semibold text-[#18181B]"
+            >
+              Đóng
+            </button>
+            <button
+              type="submit"
+              disabled={sendingFeedback}
+              className="rounded-lg bg-[#E85D2A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#CF4B19] disabled:opacity-60"
+            >
+              {sendingFeedback ? "Đang gửi..." : "Gửi góp ý"}
+            </button>
+          </div>
+        </form>
+      </NativeDialog>
     </div>
   );
 }

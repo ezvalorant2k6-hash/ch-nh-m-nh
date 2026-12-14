@@ -1,12 +1,13 @@
 import {
   CANCEL_WINDOW_HOURS,
   OFFER_EXPIRY_HOURS,
+  OFFER_TOPUP_GRACE_HOURS,
+  RECONCILIATION_HOURS,
   computePlatformFee,
   computeSellerNet,
   generateOrderCode,
   toCleanSnapshot,
 } from "@/lib/catalog";
-import { estimateShipping } from "@/lib/shipping";
 import type {
   DeliveryMethod,
   LedgerEntry,
@@ -14,6 +15,7 @@ import type {
   Offer,
   Order,
   Profile,
+  ShippingPayer,
   Wallet,
 } from "@/types/secondhand";
 
@@ -49,8 +51,6 @@ export function requireWallet(wallets: Wallet[], profileId: string): Wallet {
 }
 
 export function totalWalletMoney(wallet: Wallet): number {
-  // sellerEarnings là thống kê doanh thu tích lũy (tiền thật đã cộng vào available khi giải ngân),
-  // sellerEarningsVirtual là thống kê doanh thu của đối tác ảo. Không cộng trùng vào tổng tiền lưu thông.
   return (
     wallet.available +
     wallet.heldOffers +
@@ -88,6 +88,22 @@ function pushOrderHistory(order: Order, text: string, nowIso: string) {
   order.history.push({ at: nowIso, text });
 }
 
+function releaseLegacyHeldOfferIfAny(
+  ctx: DomainContext,
+  offer: Offer,
+  nowIso: string
+): number {
+  const buyerWallet = ctx.wallets.find((w) => w.profileId === offer.buyerId);
+  if (!buyerWallet || buyerWallet.heldOffers <= 0) return 0;
+  const legacyAmount = Math.min(buyerWallet.heldOffers, offer.amount);
+  if (legacyAmount > 0) {
+    buyerWallet.heldOffers -= legacyAmount;
+    buyerWallet.available += legacyAmount;
+    buyerWallet.updatedAt = nowIso;
+  }
+  return legacyAmount;
+}
+
 export function releaseOfferHold(
   ctx: DomainContext,
   offer: Offer,
@@ -95,31 +111,89 @@ export function releaseOfferHold(
   reasonText: string,
   nowIso: string
 ) {
-  const buyerWallet = requireWallet(ctx.wallets, offer.buyerId);
-  if (buyerWallet.heldOffers < offer.amount) {
-    throw new Error("Khoản đang giữ cho đề nghị không khớp với số dư ví.");
-  }
-  buyerWallet.heldOffers -= offer.amount;
-  buyerWallet.available += offer.amount;
-  buyerWallet.updatedAt = nowIso;
+  const releasedLegacy = releaseLegacyHeldOfferIfAny(ctx, offer, nowIso);
   offer.status = nextStatus;
+  offer.needsTopup = false;
+  offer.fundingDeadlineAt = null;
   pushOfferHistory(offer, reasonText, nowIso);
-  appendLedger(
-    ctx,
-    {
-      profileId: offer.buyerId,
-      type: `offer_${nextStatus}`,
-      text: `${reasonText} (+${offer.amount.toLocaleString("vi-VN")}đ về khả dụng)`,
-      referenceId: offer.id,
-      deltaAvailable: offer.amount,
-    },
-    nowIso
-  );
+
+  if (releasedLegacy > 0) {
+    appendLedger(
+      ctx,
+      {
+        profileId: offer.buyerId,
+        type: `offer_${nextStatus}`,
+        text: `${reasonText} (+${releasedLegacy.toLocaleString("vi-VN")}đ về khả dụng)`,
+        referenceId: offer.id,
+        deltaAvailable: releasedLegacy,
+      },
+      nowIso
+    );
+  }
+}
+
+/**
+ * Kiểm tra định kỳ các đề nghị quá hạn 24h hoặc quá hạn 1 giờ nạp bổ sung ví.
+ * Trả về true nếu có ít nhất 1 đề nghị thay đổi trạng thái.
+ */
+export function reconcileExpiredOffersInContext(
+  ctx: DomainContext,
+  nowMs = Date.now()
+): boolean {
+  const nowIso = new Date(nowMs).toISOString();
+  let changed = false;
+
+  for (const offer of ctx.offers) {
+    if (offer.deletedAt || !isLiveOffer(offer)) continue;
+
+    if (nowMs >= new Date(offer.expiresAt).getTime()) {
+      releaseOfferHold(
+        ctx,
+        offer,
+        "expired",
+        "Đề nghị đã hết hạn 24 giờ.",
+        nowIso
+      );
+      changed = true;
+      continue;
+    }
+
+    if (offer.fundingDeadlineAt) {
+      const buyerWallet = ctx.wallets.find((w) => w.profileId === offer.buyerId);
+      const requiredAmount =
+        offer.status === "countered" && offer.counterAmount !== null
+          ? offer.counterAmount
+          : offer.amount;
+      const available = (buyerWallet?.available ?? 0) + Math.min(buyerWallet?.heldOffers ?? 0, offer.amount);
+
+      if (available >= requiredAmount) {
+        offer.needsTopup = false;
+        offer.fundingDeadlineAt = null;
+        pushOfferHistory(
+          offer,
+          "Ví đã đủ số dư trong thời hạn 1 giờ; đề nghị tiếp tục có hiệu lực.",
+          nowIso
+        );
+        changed = true;
+      } else if (nowMs >= new Date(offer.fundingDeadlineAt).getTime()) {
+        releaseOfferHold(
+          ctx,
+          offer,
+          "insufficient_balance",
+          "Quá hạn 1 giờ nạp ví nhưng số dư vẫn chưa đủ; hệ thống đã tự động hủy đề nghị.",
+          nowIso
+        );
+        changed = true;
+      }
+    }
+  }
+
+  return changed;
 }
 
 /**
  * Tạo đề nghị mua (1 món hoặc mua gộp nhiều món của cùng 1 người bán).
- * Chỉ giữ tiền hàng từ số dư khả dụng của người mua; cước giao nhận tính riêng sau.
+ * KHÔNG khóa tiền khi gửi; nếu ví chưa đủ tiền, cho phép nạp bổ sung trong vòng 1 giờ.
  */
 export function createOfferInContext(
   ctx: DomainContext,
@@ -132,6 +206,8 @@ export function createOfferInContext(
 ): Offer {
   const nowMs = params.nowMs ?? Date.now();
   const nowIso = new Date(nowMs).toISOString();
+  reconcileExpiredOffersInContext(ctx, nowMs);
+
   const amount = validatePositiveVnd(params.amount);
 
   const uniqueIds = Array.from(new Set(params.listingIds.filter(Boolean)));
@@ -169,13 +245,11 @@ export function createOfferInContext(
   }
 
   const buyerWallet = requireWallet(ctx.wallets, params.buyer.id);
-  if (buyerWallet.available < amount) {
-    throw new Error("Số dư khả dụng trong ví chưa đủ để giữ tiền cho đề nghị này.");
-  }
-
-  buyerWallet.available -= amount;
-  buyerWallet.heldOffers += amount;
-  buyerWallet.updatedAt = nowIso;
+  const shortfall = Math.max(0, amount - buyerWallet.available);
+  const needsTopup = shortfall > 0;
+  const fundingDeadlineAt = needsTopup
+    ? new Date(nowMs + OFFER_TOPUP_GRACE_HOURS * 3_600_000).toISOString()
+    : null;
 
   const expiresAt = new Date(nowMs + OFFER_EXPIRY_HOURS * 3_600_000).toISOString();
   const offer: Offer = {
@@ -192,26 +266,23 @@ export function createOfferInContext(
     withdrawReason: null,
     orderId: null,
     snapshots: items.map(toCleanSnapshot),
+    needsTopup,
+    fundingDeadlineAt,
     expiresAt,
-    history: [{ at: nowIso, text: "Giữ riêng tiền hàng cho đề nghị (chưa gồm cước giao)." }],
+    history: [
+      {
+        at: nowIso,
+        text: needsTopup
+          ? `Đã gửi đề nghị giá (chưa khóa tiền). Ví thiếu ${shortfall.toLocaleString("vi-VN")}đ — vui lòng nạp đủ trong vòng 1 giờ để giữ hiệu lực.`
+          : "Đã gửi đề nghị giá (chưa khóa tiền — chỉ giữ tiền khi người bán bấm nhận đề nghị).",
+      },
+    ],
     createdAt: nowIso,
     updatedAt: nowIso,
     deletedAt: null,
   };
 
   ctx.offers.unshift(offer);
-  appendLedger(
-    ctx,
-    {
-      profileId: params.buyer.id,
-      type: "offer_hold",
-      text: `Giữ tiền hàng đề nghị mua (${offer.snapshots.map((s) => s.title).join(", ")})`,
-      referenceId: offer.id,
-      deltaAvailable: -amount,
-    },
-    nowIso
-  );
-
   return offer;
 }
 
@@ -223,102 +294,149 @@ export function counterOfferInContext(
   nowMs = Date.now()
 ): Offer {
   const nowIso = new Date(nowMs).toISOString();
+  reconcileExpiredOffersInContext(ctx, nowMs);
+
   const offer = ctx.offers.find((o) => o.id === offerId && !o.deletedAt);
   if (!offer) throw new Error("Không tìm thấy đề nghị.");
   if (offer.sellerId !== sellerId) throw new Error("Chỉ người bán mới được đề nghị giá lại.");
   if (!isLiveOffer(offer)) throw new Error("Đề nghị đã đóng.");
-  if (nowMs >= new Date(offer.expiresAt).getTime()) {
-    throw new Error("Đề nghị đã hết hạn.");
-  }
 
   const counterAmount = validatePositiveVnd(newAmount);
   offer.counterAmount = counterAmount;
   offer.status = "countered";
+
+  const buyerWallet = requireWallet(ctx.wallets, offer.buyerId);
+  if (buyerWallet.available < counterAmount) {
+    offer.needsTopup = true;
+    offer.fundingDeadlineAt = new Date(
+      nowMs + OFFER_TOPUP_GRACE_HOURS * 3_600_000
+    ).toISOString();
+  } else {
+    offer.needsTopup = false;
+    offer.fundingDeadlineAt = null;
+  }
+
   pushOfferHistory(
     offer,
-    `Người bán đề nghị giá mới ${counterAmount.toLocaleString("vi-VN")}đ; chưa đổi khoản đang giữ.`,
+    `Người bán đề nghị giá mới ${counterAmount.toLocaleString("vi-VN")}đ (chưa khóa tiền).`,
     nowIso
   );
   return offer;
 }
 
+export type AcceptOfferResult =
+  | { ok: true; order: Order }
+  | { ok: false; error: string; offerCancelled: boolean };
+
 /**
- * Chấp nhận đề nghị giá (khóa nguyên tử tất cả món -> reserved, hủy & hoàn tiền các offer giao cắt, tạo đơn).
+ * Chấp nhận đề nghị giá (trả kết quả cấu trúc để caller vẫn lưu được trạng thái hủy khi ví thiếu).
  */
-export function acceptOfferInContext(
+export function tryAcceptOfferInContext(
   ctx: DomainContext,
   offerId: string,
   actorId: string,
   mode: "seller_accept" | "buyer_accept_counter",
   nowMs = Date.now()
-): Order {
+): AcceptOfferResult {
   const nowIso = new Date(nowMs).toISOString();
+  reconcileExpiredOffersInContext(ctx, nowMs);
+
   const offer = ctx.offers.find((o) => o.id === offerId && !o.deletedAt);
-  if (!offer) throw new Error("Không tìm thấy đề nghị.");
-  if (!isLiveOffer(offer)) throw new Error("Đề nghị này đã được xử lý trước đó.");
-  if (nowMs >= new Date(offer.expiresAt).getTime()) {
-    throw new Error("Đề nghị đã quá hạn 24 giờ.");
+  if (!offer) {
+    return { ok: false, error: "Không tìm thấy đề nghị.", offerCancelled: false };
+  }
+  if (!isLiveOffer(offer)) {
+    return {
+      ok: false,
+      error:
+        offer.status === "insufficient_balance"
+          ? "Đề nghị đã tự hủy do ví người mua không đủ số dư trong thời hạn quy định."
+          : "Đề nghị này đã được xử lý hoặc hết hạn trước đó.",
+      offerCancelled: false,
+    };
   }
 
   const buyerWallet = requireWallet(ctx.wallets, offer.buyerId);
+  // Nếu là dữ liệu legacy có giữ sẵn trong heldOffers thì trả về available trước khi trừ
+  releaseLegacyHeldOfferIfAny(ctx, offer, nowIso);
 
+  let finalAmount = offer.amount;
   if (mode === "seller_accept") {
     if (offer.sellerId !== actorId) {
-      throw new Error("Chỉ chủ món mới được chấp nhận đề nghị.");
+      return { ok: false, error: "Chỉ chủ món mới được chấp nhận đề nghị.", offerCancelled: false };
     }
     if (offer.status === "countered") {
-      throw new Error("Đang chờ người mua phản hồi giá mới bạn vừa đề xuất.");
+      return {
+        ok: false,
+        error: "Đang chờ người mua phản hồi giá mới bạn vừa đề xuất.",
+        offerCancelled: false,
+      };
     }
   } else {
     if (offer.buyerId !== actorId) {
-      throw new Error("Chỉ người mua mới được đồng ý mức giá đề xuất lại.");
+      return {
+        ok: false,
+        error: "Chỉ người mua mới được đồng ý mức giá đề xuất lại.",
+        offerCancelled: false,
+      };
     }
     if (offer.status !== "countered" || offer.counterAmount === null) {
-      throw new Error("Không có đề xuất giá mới để đồng ý.");
+      return { ok: false, error: "Không có đề xuất giá mới để đồng ý.", offerCancelled: false };
     }
-    const delta = offer.counterAmount - offer.amount;
-    if (delta > 0 && buyerWallet.available < delta) {
-      throw new Error("Số dư khả dụng trong ví không đủ để bù chênh lệch giá mới.");
+    finalAmount = offer.counterAmount;
+  }
+
+  // Kiểm tra số dư khả dụng của người mua ngay tại thời điểm chốt đơn
+  if (buyerWallet.available < finalAmount) {
+    if (offer.fundingDeadlineAt && nowMs < new Date(offer.fundingDeadlineAt).getTime()) {
+      const shortfall = finalAmount - buyerWallet.available;
+      return {
+        ok: false,
+        offerCancelled: false,
+        error: `Ví người mua đang thiếu ${shortfall.toLocaleString("vi-VN")}đ và đang trong thời hạn 1 giờ nạp thêm tiền.`,
+      };
     }
-    if (delta !== 0) {
-      buyerWallet.available -= delta;
-      buyerWallet.heldOffers += delta;
-      buyerWallet.updatedAt = nowIso;
-      appendLedger(
-        ctx,
-        {
-          profileId: offer.buyerId,
-          type: "counter_adjust",
-          text: "Điều chỉnh tiền giữ theo mức giá người bán đề nghị",
-          referenceId: offer.id,
-          deltaAvailable: -delta,
-        },
-        nowIso
-      );
-    }
-    offer.amount = offer.counterAmount;
-    offer.counterAmount = null;
+
+    releaseOfferHold(
+      ctx,
+      offer,
+      "insufficient_balance",
+      "Số dư khả dụng của người mua không đủ tại thời điểm chốt; hệ thống đã tự động hủy đề nghị.",
+      nowIso
+    );
+    return {
+      ok: false,
+      offerCancelled: true,
+      error: "Số dư khả dụng trong ví người mua không đủ để giữ tiền; đề nghị đã được tự động hủy.",
+    };
   }
 
   // Kiểm tra và khóa nguyên tử tất cả món trong đề nghị
-  const items = offer.listingIds.map((pid) => {
+  const items: Listing[] = [];
+  for (const pid of offer.listingIds) {
     const found = ctx.listings.find((l) => l.id === pid && !l.deletedAt);
     if (!found || found.status !== "available") {
-      throw new Error("Một món trong đề nghị không còn khả dụng để chốt đơn.");
+      return {
+        ok: false,
+        offerCancelled: false,
+        error: "Một món trong đề nghị không còn khả dụng để chốt đơn.",
+      };
     }
-    return found;
-  });
+    items.push(found);
+  }
 
   for (const item of items) {
     item.status = "reserved";
     item.updatedAt = nowIso;
   }
 
-  if (buyerWallet.heldOffers < offer.amount) {
-    throw new Error("Số tiền đang giữ không khớp với đề nghị.");
+  if (mode === "buyer_accept_counter") {
+    offer.amount = finalAmount;
+    offer.counterAmount = null;
   }
-  buyerWallet.heldOffers -= offer.amount;
-  buyerWallet.heldOrders += offer.amount;
+
+  buyerWallet.available -= finalAmount;
+  buyerWallet.heldOrders += finalAmount;
   buyerWallet.updatedAt = nowIso;
 
   const sellerProfile = ctx.profiles.find((p) => p.id === offer.sellerId);
@@ -335,7 +453,7 @@ export function acceptOfferInContext(
     sellerIsVirtual: Boolean(sellerProfile?.isVirtual),
     listingIds: [...offer.listingIds],
     productSnapshots: snapshots,
-    amount: offer.amount,
+    amount: finalAmount,
     fee: null,
     sellerNet: null,
     status: "awaiting_delivery",
@@ -353,7 +471,7 @@ export function acceptOfferInContext(
     history: [
       {
         at: nowIso,
-        text: "Đã chốt đề nghị và chuyển tiền hàng sang giữ cho đơn; chờ thống nhất giao nhận.",
+        text: "Đã chốt đề nghị và giữ tiền hàng an toàn cho đơn; chờ thống nhất giao nhận.",
       },
     ],
     createdAt: nowIso,
@@ -364,6 +482,8 @@ export function acceptOfferInContext(
   ctx.orders.unshift(order);
   offer.status = "accepted";
   offer.orderId = order.id;
+  offer.needsTopup = false;
+  offer.fundingDeadlineAt = null;
   pushOfferHistory(offer, `Đã chốt thành đơn ${order.orderCode}.`, nowIso);
 
   appendLedger(
@@ -371,14 +491,14 @@ export function acceptOfferInContext(
     {
       profileId: offer.buyerId,
       type: "order_lock",
-      text: `Chuyển khoản giữ sang đơn ${order.orderCode} (không trừ tiền lần hai)`,
+      text: `Giữ tiền hàng cho đơn ${order.orderCode}`,
       referenceId: order.id,
-      deltaAvailable: 0,
+      deltaAvailable: -finalAmount,
     },
     nowIso
   );
 
-  // Tự động hủy & hoàn tiền cho mọi đề nghị sống khác có giao cắt món
+  // Tự động hủy các đề nghị sống khác giao cắt món
   for (const competing of ctx.offers) {
     if (competing.id === offer.id || competing.deletedAt || !isLiveOffer(competing)) {
       continue;
@@ -389,13 +509,48 @@ export function acceptOfferInContext(
         ctx,
         competing,
         "superseded",
-        "Món trong đề nghị đã có người chốt đơn; hoàn tiền giữ về ví người mua.",
+        "Món trong đề nghị đã có người chốt đơn trước.",
         nowIso
       );
+      continue;
+    }
+
+    // Tự động hủy các đề nghị khác của CÙNG người mua nếu số dư khả dụng còn lại không đủ
+    if (competing.buyerId === offer.buyerId && !competing.fundingDeadlineAt) {
+      const needed =
+        competing.status === "countered" && competing.counterAmount !== null
+          ? competing.counterAmount
+          : competing.amount;
+      if (buyerWallet.available < needed) {
+        releaseOfferHold(
+          ctx,
+          competing,
+          "insufficient_balance",
+          "Hệ thống tự hủy do số dư khả dụng còn lại không đủ sau khi chốt đơn khác.",
+          nowIso
+        );
+      }
     }
   }
 
-  return order;
+  return { ok: true, order };
+}
+
+/**
+ * Chấp nhận đề nghị giá (ném lỗi nếu thất bại — dùng trong unit test hoặc caller kiểm soát ngoại lệ).
+ */
+export function acceptOfferInContext(
+  ctx: DomainContext,
+  offerId: string,
+  actorId: string,
+  mode: "seller_accept" | "buyer_accept_counter",
+  nowMs = Date.now()
+): Order {
+  const res = tryAcceptOfferInContext(ctx, offerId, actorId, mode, nowMs);
+  if (!res.ok) {
+    throw new Error(res.error);
+  }
+  return res.order;
 }
 
 export function withdrawOrRejectOfferInContext(
@@ -407,6 +562,8 @@ export function withdrawOrRejectOfferInContext(
   nowMs = Date.now()
 ): Offer {
   const nowIso = new Date(nowMs).toISOString();
+  reconcileExpiredOffersInContext(ctx, nowMs);
+
   const offer = ctx.offers.find((o) => o.id === offerId && !o.deletedAt);
   if (!offer) throw new Error("Không tìm thấy đề nghị.");
   if (!isLiveOffer(offer)) throw new Error("Đề nghị đã đóng.");
@@ -434,6 +591,11 @@ export function withdrawOrRejectOfferInContext(
   }
   offer.counterAmount = null;
   offer.status = "pending";
+  const buyerWallet = requireWallet(ctx.wallets, offer.buyerId);
+  if (buyerWallet.available >= offer.amount) {
+    offer.needsTopup = false;
+    offer.fundingDeadlineAt = null;
+  }
   pushOfferHistory(offer, "Người mua giữ mức giá ban đầu, chưa đồng ý giá đề xuất lại.", nowIso);
   return offer;
 }
@@ -444,9 +606,11 @@ export function setOrderDeliveryInContext(
     orderId: string;
     actorId: string;
     method: DeliveryMethod;
+    meetupSpot?: string;
+    meetupTime?: string;
     senderAddress?: string;
     recipientAddress?: string;
-    payer?: "buyer" | "seller";
+    payer?: ShippingPayer;
     agreedInChat?: boolean;
     nowMs?: number;
   }
@@ -460,41 +624,15 @@ export function setOrderDeliveryInContext(
   if (order.status !== "awaiting_delivery" && order.status !== "ready") {
     throw new Error("Không thể đổi phương án giao nhận ở trạng thái hiện tại.");
   }
-  if (order.delivery?.paymentStatus === "paid_demo") {
-    throw new Error("Cước đã thanh toán mô phỏng; nếu muốn đổi cần hủy đơn trước bàn giao.");
-  }
 
-  if (params.method === "platform") {
-    if (!params.agreedInChat) {
-      throw new Error("Cần xác nhận đã thống nhất trong chat trước khi chọn sàn giao.");
-    }
-    const payer = params.payer;
-    if (payer !== "buyer" && payer !== "seller") {
-      throw new Error("Chọn bên trả cước (người mua hoặc người bán).");
-    }
-    const senderAddress = params.senderAddress?.trim() ?? "";
-    const recipientAddress = params.recipientAddress?.trim() ?? "";
-    const shipping = estimateShipping({ senderAddress, recipientAddress });
+  const meetupSpot = params.meetupSpot?.trim() ?? "";
+  const meetupTime = params.meetupTime?.trim() ?? "";
 
+  if (params.method === "pickup") {
     order.delivery = {
-      method: "platform",
-      senderAddress,
-      recipientAddress,
-      payer,
-      fee: shipping.quote,
-      shipping,
-      agreedInChat: true,
-      paymentStatus: shipping.quote === 0 ? "not_required" : "unpaid_demo",
-      status: "awaiting_payment",
-    };
-    pushOrderHistory(
-      order,
-      "Đã ghi thỏa thuận dùng dịch vụ giao của sàn (cước tách riêng với tiền hàng).",
-      nowIso
-    );
-  } else {
-    order.delivery = {
-      method: params.method,
+      method: "pickup",
+      meetupSpot,
+      meetupTime,
       payer: "none",
       fee: 0,
       paymentStatus: "not_required",
@@ -502,73 +640,39 @@ export function setOrderDeliveryInContext(
     };
     pushOrderHistory(
       order,
-      params.method === "pickup"
-        ? "Đã chọn người mua tự đến lấy trực tiếp."
-        : "Đã chọn người bán tự giao trực tiếp.",
+      `Đã chốt tự lấy tại sảnh / đầu ngõ${meetupSpot ? ` (${meetupSpot})` : ""}${meetupTime ? ` · ${meetupTime}` : ""}.`,
+      nowIso
+    );
+  } else {
+    const payer: ShippingPayer =
+      params.payer === "buyer" || params.payer === "seller" || params.payer === "split"
+        ? params.payer
+        : "buyer";
+    const payerLabel =
+      payer === "buyer" ? "Người mua" : payer === "seller" ? "Người bán" : "Chia đôi";
+    const methodLabel =
+      params.method === "seller" ? "Tự giao quanh khu" : "Giao qua hãng";
+
+    order.delivery = {
+      method: params.method,
+      meetupSpot,
+      meetupTime,
+      senderAddress: params.senderAddress?.trim() ?? "",
+      recipientAddress: params.recipientAddress?.trim() ?? "",
+      payer,
+      fee: 0,
+      agreedInChat: params.agreedInChat ?? true,
+      paymentStatus: "outside_platform",
+      status: "arranged",
+    };
+    pushOrderHistory(
+      order,
+      `Đã chốt ${methodLabel} · Bên chịu phí ship: ${payerLabel} (thanh toán ngoài sàn, không trừ vào tiền hàng).`,
       nowIso
     );
   }
 
   order.status = "ready";
-  return order;
-}
-
-export function payOrderDeliveryInContext(
-  ctx: DomainContext,
-  orderId: string,
-  actorId: string,
-  nowMs = Date.now()
-): Order {
-  const nowIso = new Date(nowMs).toISOString();
-  const order = ctx.orders.find((o) => o.id === orderId && !o.deletedAt);
-  if (!order) throw new Error("Không tìm thấy đơn hàng.");
-  const delivery = order.delivery;
-  if (order.status !== "ready" || !delivery || delivery.method !== "platform") {
-    throw new Error("Đơn chưa chọn phương án dịch vụ giao của sàn.");
-  }
-  if (delivery.paymentStatus !== "unpaid_demo") {
-    throw new Error("Cước đã thanh toán hoặc không cần thanh toán.");
-  }
-  if (delivery.fee === null || delivery.fee < 0) {
-    throw new Error("Tuyến đường chưa đo được cước mẫu; không thể thanh toán mô phỏng.");
-  }
-
-  const payerId = delivery.payer === "buyer" ? order.buyerId : order.sellerId;
-  const payerProfile = ctx.profiles.find((p) => p.id === payerId);
-  if (actorId !== payerId && !(payerProfile?.isVirtual && (actorId === order.buyerId || actorId === order.sellerId))) {
-    throw new Error("Chỉ bên chịu cước mới thực hiện trả cước.");
-  }
-
-  const payerWallet = requireWallet(ctx.wallets, payerId);
-  if (payerWallet.available < delivery.fee) {
-    throw new Error("Ví của bên chịu cước không đủ số dư khả dụng.");
-  }
-
-  payerWallet.available -= delivery.fee;
-  payerWallet.shippingPaid += delivery.fee;
-  payerWallet.updatedAt = nowIso;
-
-  delivery.payment = {
-    payer: delivery.payer as "buyer" | "seller",
-    sourceId: payerId,
-    amount: delivery.fee,
-    paidAt: nowIso,
-    isSimulation: true,
-  };
-  delivery.paymentStatus = "paid_demo";
-
-  pushOrderHistory(order, "Đã trả riêng cước vận chuyển mô phỏng; tiền hàng vẫn giữ an toàn.", nowIso);
-  appendLedger(
-    ctx,
-    {
-      profileId: payerId,
-      type: "delivery_payment",
-      text: `Trả cước giao mô phỏng cho đơn ${order.orderCode}`,
-      referenceId: order.id,
-      deltaAvailable: -delivery.fee,
-    },
-    nowIso
-  );
   return order;
 }
 
@@ -589,7 +693,7 @@ export function confirmBuyInContext(
     order.buyConfirmedAt = nowIso;
     pushOrderHistory(
       order,
-      "Người mua đã xác nhận tiếp tục mua (lưu ý: bước này KHÔNG giải ngân cho người bán).",
+      "Người mua đã xác nhận tiếp tục mua (bước này KHÔNG giải ngân cho người bán).",
       nowIso
     );
   }
@@ -614,13 +718,7 @@ export function shipOrderInContext(
     throw new Error("Chỉ áp dụng bước bàn giao mẫu cho đối tác ảo.");
   }
   if (order.status !== "ready" || !order.delivery || !order.buyConfirmedAt) {
-    throw new Error("Cần có xác nhận tiếp tục mua và chọn phương thức giao trước khi bàn giao.");
-  }
-  if (
-    order.delivery.method === "platform" &&
-    !["paid_demo", "not_required"].includes(order.delivery.paymentStatus)
-  ) {
-    throw new Error("Cần thanh toán cước dịch vụ giao trước khi bàn giao.");
+    throw new Error("Cần xác nhận tiếp tục mua và chọn hình thức giao nhận trước khi bàn giao.");
   }
   const cleanImage = handoverImageUrl.trim();
   if (!cleanImage) {
@@ -630,39 +728,22 @@ export function shipOrderInContext(
   order.handoverImageUrl = cleanImage;
   order.shippedAt = nowIso;
   order.status = "shipped";
-  if (order.delivery.method === "platform") {
-    order.delivery.status = "handed_over";
-  }
+  order.delivery.status = "handed_over";
+
   pushOrderHistory(
     order,
-    isVirtualStep
-      ? "Đối tác ảo đã bàn giao hàng kèm ảnh minh họa."
-      : "Người bán đã bàn giao hàng kèm ảnh xác nhận.",
+    "Người bán đã bàn giao hàng kèm ảnh xác nhận.",
     nowIso
   );
   return order;
 }
 
-/**
- * CHỈ hàm này mới giải ngân 97% cho người bán và 3% phí sàn.
- * Tuyệt đối từ chối nếu đơn chưa bàn giao hoặc đang disputed / return_*.
- */
-export function receiveOrderInContext(
+function settleOrderToSeller(
   ctx: DomainContext,
-  orderId: string,
-  buyerId: string,
-  nowMs = Date.now()
+  order: Order,
+  nowIso: string,
+  historyPrefix: string
 ): Order {
-  const nowIso = new Date(nowMs).toISOString();
-  const order = ctx.orders.find((o) => o.id === orderId && !o.deletedAt);
-  if (!order) throw new Error("Không tìm thấy đơn hàng.");
-  if (order.buyerId !== buyerId) {
-    throw new Error("Chỉ người mua mới có quyền xác nhận đã nhận và kiểm tra hàng.");
-  }
-  if (order.status !== "shipped") {
-    throw new Error("Đơn chưa bàn giao hoặc đang có tranh chấp/hoàn trả nên bị chặn giải ngân.");
-  }
-
   const buyerWallet = requireWallet(ctx.wallets, order.buyerId);
   const sellerWallet = requireWallet(ctx.wallets, order.sellerId);
   if (buyerWallet.heldOrders < order.amount) {
@@ -697,9 +778,14 @@ export function receiveOrderInContext(
     }
   }
 
+  const feeNote =
+    fee === 0
+      ? "Phí bảo vệ 0đ (Ưu đãi thử nghiệm)"
+      : `Phí sàn ${fee.toLocaleString("vi-VN")}đ`;
+
   pushOrderHistory(
     order,
-    `Người mua xác nhận đã nhận hàng: giải ngân ${sellerNet.toLocaleString("vi-VN")}đ cho người bán và ${fee.toLocaleString("vi-VN")}đ phí sàn (3%).`,
+    `${historyPrefix}: giải ngân ${sellerNet.toLocaleString("vi-VN")}đ cho người bán (${feeNote}).`,
     nowIso
   );
 
@@ -708,7 +794,7 @@ export function receiveOrderInContext(
     {
       profileId: order.sellerId,
       type: "order_settle",
-      text: `Nhận tiền bán đơn ${order.orderCode} (97% sau phí sàn 3%)`,
+      text: `Nhận tiền bán đơn ${order.orderCode} (${feeNote})`,
       referenceId: order.id,
       deltaAvailable: order.sellerIsVirtual ? 0 : sellerNet,
     },
@@ -718,12 +804,35 @@ export function receiveOrderInContext(
   return order;
 }
 
+/**
+ * CHỈ hàm này mới cho phép người mua giải ngân sau khi nhận & kiểm tra hàng.
+ * Tuyệt đối từ chối nếu đơn chưa bàn giao hoặc đang disputed / needs_reconciliation / return_*.
+ */
+export function receiveOrderInContext(
+  ctx: DomainContext,
+  orderId: string,
+  buyerId: string,
+  nowMs = Date.now()
+): Order {
+  const nowIso = new Date(nowMs).toISOString();
+  const order = ctx.orders.find((o) => o.id === orderId && !o.deletedAt);
+  if (!order) throw new Error("Không tìm thấy đơn hàng.");
+  if (order.buyerId !== buyerId) {
+    throw new Error("Chỉ người mua mới có quyền xác nhận đã nhận và kiểm tra hàng.");
+  }
+  if (order.status !== "shipped") {
+    throw new Error("Đơn chưa bàn giao hoặc đang tranh chấp/đối soát nên bị chặn giải ngân.");
+  }
+
+  return settleOrderToSeller(ctx, order, nowIso, "Người mua xác nhận đã nhận hàng");
+}
+
 function refundPreHandoverDelivery(ctx: DomainContext, order: Order, nowIso: string) {
   const delivery = order.delivery;
   const handedOver =
     Boolean(order.shippedAt) ||
     Boolean(order.handoverImageUrl) ||
-    ["shipped", "return_requested", "return_approved", "return_in_transit", "completed"].includes(
+    ["shipped", "needs_reconciliation", "return_requested", "return_approved", "return_in_transit", "completed"].includes(
       order.status
     );
   if (!handedOver && delivery?.payment && delivery.paymentStatus === "paid_demo") {
@@ -807,7 +916,6 @@ export function cancelOrderInContext(
   const cleanReason = reason.trim();
   if (!cleanReason) throw new Error("Vui lòng nhập lý do hủy.");
 
-  // Nếu đã bàn giao -> chuyển sang yêu cầu hoàn trả thay vì hủy trực tiếp
   if (order.status === "shipped") {
     order.status = "return_requested";
     order.returnRequest = {
@@ -855,10 +963,103 @@ export function openDisputeInContext(
   order.previousStatus = order.status;
   order.status = "disputed";
   order.dispute = {
+    kind: "dispute",
     reason: cleanReason,
     status: "open",
+    requestedBy: actorId,
     openedAt: nowIso,
   };
   pushOrderHistory(order, `Đã mở tranh chấp (${cleanReason}); tạm khóa giải ngân.`, nowIso);
+  return order;
+}
+
+/**
+ * Yêu cầu sàn hỗ trợ đối soát sau 48 giờ kể từ khi người bán bàn giao (áp dụng cho cả người mua và người bán).
+ */
+export function requestReconciliationInContext(
+  ctx: DomainContext,
+  orderId: string,
+  actorId: string,
+  actorName: string,
+  reason = "",
+  nowMs = Date.now()
+): Order {
+  const nowIso = new Date(nowMs).toISOString();
+  const order = ctx.orders.find((o) => o.id === orderId && !o.deletedAt);
+  if (!order) throw new Error("Không tìm thấy đơn hàng.");
+  if (order.buyerId !== actorId && order.sellerId !== actorId) {
+    throw new Error("Bạn không thuộc đơn hàng này.");
+  }
+  if (order.status !== "shipped" || !order.shippedAt) {
+    throw new Error("Chỉ yêu cầu đối soát khi đơn đã bàn giao và đang chờ xác nhận nhận hàng.");
+  }
+
+  const shippedMs = new Date(order.shippedAt).getTime();
+  if (nowMs - shippedMs < RECONCILIATION_HOURS * 3_600_000) {
+    throw new Error(
+      `Chỉ có thể yêu cầu sàn hỗ trợ đối soát sau ${RECONCILIATION_HOURS} giờ kể từ lúc bàn giao.`
+    );
+  }
+
+  const cleanReason =
+    reason.trim() ||
+    `Quá ${RECONCILIATION_HOURS} giờ kể từ lúc bàn giao nhưng chưa hoàn tất xác nhận nhận hàng.`;
+
+  order.previousStatus = order.status;
+  order.status = "needs_reconciliation";
+  order.dispute = {
+    kind: "reconciliation",
+    reason: cleanReason,
+    status: "open",
+    requestedBy: actorId,
+    requestedByName: actorName,
+    openedAt: nowIso,
+  };
+
+  pushOrderHistory(
+    order,
+    `${actorName} đã gửi yêu cầu sàn hỗ trợ đối soát sau 48 giờ (${cleanReason}).`,
+    nowIso
+  );
+  return order;
+}
+
+/**
+ * Admin chốt kết quả đối soát: giải ngân cho người bán hoặc hoàn tiền cho người mua.
+ */
+export function resolveReconciliationInContext(
+  ctx: DomainContext,
+  orderId: string,
+  outcome: "complete" | "refund",
+  note = "",
+  nowMs = Date.now()
+): Order {
+  const nowIso = new Date(nowMs).toISOString();
+  const order = ctx.orders.find((o) => o.id === orderId && !o.deletedAt);
+  if (!order) throw new Error("Không tìm thấy đơn hàng.");
+  if (order.status !== "needs_reconciliation") {
+    throw new Error("Đơn không ở trạng thái chờ hỗ trợ đối soát.");
+  }
+
+  const cleanNote = note.trim();
+  if (order.dispute) {
+    order.dispute.status = "resolved";
+    order.dispute.outcome = outcome;
+    order.dispute.resolvedAt = nowIso;
+  }
+
+  if (outcome === "complete") {
+    return settleOrderToSeller(
+      ctx,
+      order,
+      nowIso,
+      `Admin đối soát hoàn tất${cleanNote ? ` (${cleanNote})` : ""}`
+    );
+  }
+
+  refundOrderHold(ctx, order, false, nowIso);
+  if (cleanNote) {
+    pushOrderHistory(order, `Admin đối soát hoàn tiền cho người mua: ${cleanNote}`, nowIso);
+  }
   return order;
 }

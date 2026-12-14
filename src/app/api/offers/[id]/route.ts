@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { jsonError, resolveCurrentProfile } from "@/lib/api-helpers";
+import { isSandboxModeEnabled } from "@/lib/catalog";
 import {
-  acceptOfferInContext,
   counterOfferInContext,
+  tryAcceptOfferInContext,
   withdrawOrRejectOfferInContext,
 } from "@/lib/domain";
 import { mutateDatabaseState } from "@/lib/storage";
@@ -33,16 +34,22 @@ export async function POST(
           return { offer };
         }
         case "accept_counter": {
-          const order = acceptOfferInContext(state, id, user.id, "buyer_accept_counter");
-          return { order };
+          const accepted = tryAcceptOfferInContext(state, id, user.id, "buyer_accept_counter");
+          if (!accepted.ok) {
+            return { error: accepted.error, status: 400 as const };
+          }
+          return { order: accepted.order };
         }
         case "decline_counter": {
           const offer = withdrawOrRejectOfferInContext(state, id, user.id, "decline_counter");
           return { offer };
         }
         case "accept": {
-          const order = acceptOfferInContext(state, id, user.id, "seller_accept");
-          return { order };
+          const accepted = tryAcceptOfferInContext(state, id, user.id, "seller_accept");
+          if (!accepted.ok) {
+            return { error: accepted.error, status: 400 as const };
+          }
+          return { order: accepted.order };
         }
         case "reject": {
           const offer = withdrawOrRejectOfferInContext(state, id, user.id, "reject");
@@ -59,6 +66,9 @@ export async function POST(
           return { offer };
         }
         case "virtual_accept": {
+          if (!isSandboxModeEnabled()) {
+            return { error: "Chức năng mô phỏng đang tắt.", status: 403 as const };
+          }
           const sellerProfile = state.profiles.find((p) => p.id === targetOffer.sellerId);
           if (!sellerProfile?.isVirtual) {
             return { error: "Chỉ đối tác ảo mới dùng được thao tác giả lập này.", status: 400 as const };
@@ -66,8 +76,11 @@ export async function POST(
           if (targetOffer.buyerId !== user.id) {
             return { error: "Bạn không phải người gửi đề nghị này.", status: 403 as const };
           }
-          const order = acceptOfferInContext(state, id, sellerProfile.id, "seller_accept");
-          return { order };
+          const accepted = tryAcceptOfferInContext(state, id, sellerProfile.id, "seller_accept");
+          if (!accepted.ok) {
+            return { error: accepted.error, status: 400 as const };
+          }
+          return { order: accepted.order };
         }
         default:
           return { error: "Thao tác đề nghị chưa được hỗ trợ.", status: 400 as const };

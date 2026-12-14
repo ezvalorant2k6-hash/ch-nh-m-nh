@@ -19,6 +19,7 @@ interface WalletViewProps {
   settings: ShopSettings;
   topups: WalletTopup[];
   ledger: LedgerEntry[];
+  sandboxMode: boolean;
   onRequireLogin: () => void;
   onRefresh: () => Promise<void>;
 }
@@ -29,6 +30,7 @@ export function WalletView({
   settings,
   topups,
   ledger,
+  sandboxMode,
   onRequireLogin,
   onRefresh,
 }: WalletViewProps) {
@@ -38,19 +40,18 @@ export function WalletView({
   const [billPreview, setBillPreview] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const [withdrawAmount, setWithdrawAmount] = useState("100000");
-
   if (!currentUser || !wallet) {
     return (
-      <div className="rounded-3xl border border-[#E6DCCB] bg-white p-8 text-center">
-        <h1 className="text-xl font-bold">Ví & Duyệt bill nạp tiền</h1>
-        <p className="mt-2 text-sm text-[#5E5248]">
-          Đăng nhập để xem số dư giữ hộ, gửi ảnh bill chuyển khoản nạp ví hoặc thử chế độ mô phỏng.
+      <div className="flex flex-col items-center rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-6 py-12 text-center">
+        <WalletIcon className="mb-3 h-10 w-10 text-[#E85D2A]" strokeWidth={1.5} />
+        <h1 className="text-xl font-bold text-[#18181B]">Ví Sạp đồ Si</h1>
+        <p className="mt-1.5 max-w-md text-sm text-[#71717A]">
+          Đăng nhập để xem số dư khả dụng, tiền đang giữ bảo vệ giao dịch và nạp ví qua chuyển khoản.
         </p>
         <button
           type="button"
           onClick={onRequireLogin}
-          className="mt-4 rounded-2xl bg-[#2E6F40] px-5 py-2.5 text-sm font-semibold text-white"
+          className="mt-4 rounded-lg bg-[#E85D2A] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#CF4B19]"
         >
           Đăng nhập ngay
         </button>
@@ -64,7 +65,7 @@ export function WalletView({
     const compressed = await compressImageFile(raw, { maxDimension: 1000, quality: 0.8 });
     setBillFile(compressed);
     setBillPreview(URL.createObjectURL(compressed));
-    toast.info(`Đã nén ảnh bill sang WebP (${Math.round(compressed.size / 1024)} KB)`);
+    toast.info("Đã tối ưu ảnh biên lai.");
   }
 
   async function handleSubmitBill(e: React.FormEvent) {
@@ -75,7 +76,7 @@ export function WalletView({
       return;
     }
     if (!billFile) {
-      toast.error("Vui lòng chọn ảnh bill chuyển khoản.");
+      toast.error("Vui lòng chọn ảnh biên lai chuyển khoản.");
       return;
     }
 
@@ -89,10 +90,10 @@ export function WalletView({
       const res = await fetch("/api/wallet/topup", { method: "POST", body: form });
       const data = (await res.json()) as { error?: string };
       if (!res.ok) {
-        toast.error(data.error || "Không gửi được bill nạp ví.");
+        toast.error(data.error || "Không gửi được yêu cầu nạp ví.");
         return;
       }
-      toast.success("Đã gửi bill nạp ví! Admin sẽ kiểm tra và duyệt cộng tiền trong /admin.");
+      toast.success("Đã gửi biên lai nạp ví! Quản trị viên sẽ kiểm tra và cộng ví cho bạn.");
       setBillFile(null);
       setBillPreview("");
       setNote("");
@@ -105,6 +106,7 @@ export function WalletView({
   }
 
   async function handleSandboxTopup() {
+    if (!sandboxMode) return;
     const numeric = Math.round(Number(amount));
     if (!Number.isSafeInteger(numeric) || numeric <= 0) {
       toast.error("Nhập số tiền muốn nạp thử.");
@@ -122,88 +124,75 @@ export function WalletView({
         toast.error(data.error || "Không nạp thử được.");
         return;
       }
-      toast.success(`Đã cộng ${formatVND(numeric)} tiền thử (Mô phỏng) vào số dư khả dụng.`);
+      toast.success(`Đã cộng ${formatVND(numeric)} tiền thử vào số dư khả dụng.`);
       await onRefresh();
     } finally {
       setSubmitting(false);
     }
   }
 
-  async function handleWithdraw() {
-    const numeric = Math.round(Number(withdrawAmount));
-    const res = await fetch("/api/wallet/withdraw", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ amount: numeric }),
-    });
-    const data = (await res.json()) as { error?: string };
-    if (!res.ok) {
-      toast.error(data.error || "Không thể rút tiền.");
-      return;
-    }
-    toast.success("Đã ghi nhận yêu cầu rút tiền mô phỏng.");
-    await onRefresh();
-  }
-
   return (
     <div className="space-y-6">
-      {/* 5 thẻ số dư cốt lõi */}
-      <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-        <div className="rounded-3xl border border-[#DCE8DC] bg-[#F5FAF5] p-4">
-          <div className="text-xs font-semibold text-[#2E6F40]">Khả dụng</div>
-          <div className="mt-1 text-xl font-bold text-[#2C241E] tabular-nums">
-            {formatVND(wallet.available)}
+      {/* Thanh tổng quan ví gọn trên nền #F6F4EF */}
+      <section
+        aria-label="Tổng quan số dư ví"
+        className="rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] p-5"
+      >
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-5 lg:items-center">
+          <div className="col-span-2 lg:col-span-1 lg:border-r lg:border-[#E7E5E4] lg:pr-4">
+            <div className="text-xs font-semibold text-[#E85D2A]">Số dư khả dụng</div>
+            <div className="font-price mt-1 text-[28px] leading-tight font-bold text-[#18181B]">
+              {formatVND(wallet.available)}
+            </div>
           </div>
-        </div>
-        <div className="rounded-3xl border border-[#E6DCCB] bg-white p-4">
-          <div className="text-xs font-semibold text-[#5E5248]">Đang giữ đề nghị</div>
-          <div className="mt-1 text-xl font-bold text-[#2C241E] tabular-nums">
-            {formatVND(wallet.heldOffers)}
+          <div>
+            <div className="text-xs text-[#71717A]">Đang giữ đơn hàng</div>
+            <div className="font-price mt-1 text-base font-bold text-[#18181B]">
+              {formatVND(wallet.heldOrders)}
+            </div>
           </div>
-        </div>
-        <div className="rounded-3xl border border-[#E6DCCB] bg-white p-4">
-          <div className="text-xs font-semibold text-[#5E5248]">Đang giữ đơn</div>
-          <div className="mt-1 text-xl font-bold text-[#2C241E] tabular-nums">
-            {formatVND(wallet.heldOrders)}
+          <div>
+            <div className="text-xs text-[#71717A]">Doanh thu bán</div>
+            <div className="font-price mt-1 text-base font-bold text-[#18181B]">
+              {formatVND(wallet.sellerEarnings)}
+            </div>
           </div>
-        </div>
-        <div className="rounded-3xl border border-[#E6DCCB] bg-white p-4">
-          <div className="text-xs font-semibold text-[#5E5248]">Doanh thu bán</div>
-          <div className="mt-1 text-xl font-bold text-[#B45309] tabular-nums">
-            {formatVND(wallet.sellerEarnings)}
+          <div>
+            <div className="text-xs text-[#71717A]">Đã hoàn về ví</div>
+            <div className="font-price mt-1 text-base font-bold text-[#18181B]">
+              {formatVND(wallet.refundPaid)}
+            </div>
           </div>
-        </div>
-        <div className="rounded-3xl border border-[#E6DCCB] bg-white p-4">
-          <div className="text-xs font-semibold text-[#5E5248]">Đã rút / hoàn</div>
-          <div className="mt-1 text-xl font-bold text-[#2C241E] tabular-nums">
-            {formatVND(wallet.refundPaid)}
+          <div>
+            <div className="text-xs text-[#71717A]">Phí bảo vệ Beta</div>
+            <div className="font-price mt-1 text-base font-bold text-[#18181B]">0đ</div>
           </div>
         </div>
       </section>
 
-      {/* Nạp ví chuyển khoản QR + duyệt bill qua /admin */}
+      {/* Nạp ví chuyển khoản QR + gửi biên lai */}
       <section className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        <div className="space-y-4 rounded-3xl border border-[#E6DCCB] bg-white p-5 lg:col-span-5">
-          <div className="flex items-center gap-2 text-base font-bold text-[#2C241E]">
-            <QrCode className="h-5 w-5 text-[#2E6F40]" />
+        <div className="space-y-4 rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] p-5 lg:col-span-5">
+          <div className="flex items-center gap-2 text-base font-semibold text-[#18181B]">
+            <QrCode className="h-5 w-5 text-[#E85D2A]" />
             Quét QR chuyển khoản nạp ví
           </div>
+
           {settings.qrImageUrl ? (
-            <div className="overflow-hidden rounded-2xl border border-[#EFE7DA] bg-[#FAF6EF] p-3">
+            <div className="overflow-hidden rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] p-3">
               <img
                 src={settings.qrImageUrl}
-                alt="Mã QR chuyển khoản Chợ Nhà Mình"
-                className="mx-auto max-h-60 rounded-xl object-contain"
+                alt="Mã QR chuyển khoản Sạp đồ Si"
+                className="mx-auto max-h-60 rounded-lg object-contain"
               />
             </div>
           ) : (
-            <div className="rounded-2xl border border-dashed border-[#D8CBB8] bg-[#FAF6EF] p-5 text-center text-xs text-[#6E6257]">
-              Admin chưa upload ảnh QR tĩnh trong mục Cài đặt (/admin). Bạn vẫn có thể chuyển khoản
-              theo thông tin bên dưới hoặc dùng nút Nạp thử (Mô phỏng).
+            <div className="rounded-lg border border-dashed border-[#E7E5E4] bg-[#F6F4EF] p-5 text-center text-xs text-[#71717A]">
+              Chuyển khoản đúng thông tin thụ hưởng bên dưới rồi tải ảnh biên lai để được cộng tiền vào ví.
             </div>
           )}
 
-          <div className="space-y-1 rounded-2xl bg-[#FAF6EF] p-3.5 text-xs text-[#4A4038]">
+          <div className="space-y-1.5 rounded-lg bg-[#F6F4EF] p-3.5 text-xs text-[#18181B]">
             <div>
               <strong>Ngân hàng:</strong> {settings.bankName}
             </div>
@@ -215,8 +204,8 @@ export function WalletView({
               <strong>Chủ tài khoản:</strong> {settings.bankAccountName}
             </div>
             <div>
-              <strong>Nội dung gợi ý:</strong>{" "}
-              <span className="font-mono font-semibold text-[#2E6F40]">
+              <strong>Nội dung chuyển khoản:</strong>{" "}
+              <span className="font-mono font-semibold text-[#E85D2A]">
                 NAP {currentUser.identifier}
               </span>
             </div>
@@ -225,21 +214,16 @@ export function WalletView({
 
         <form
           onSubmit={handleSubmitBill}
-          className="space-y-4 rounded-3xl border border-[#E6DCCB] bg-white p-5 lg:col-span-7"
+          className="space-y-4 rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] p-5 lg:col-span-7"
         >
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="inline-flex items-center gap-2 text-base font-bold text-[#2C241E]">
-              <ShieldCheck className="h-5 w-5 text-[#2E6F40]" />
-              Tải ảnh bill để Admin duyệt cộng ví
-            </h2>
-            <span className="rounded-full bg-[#E8F2EA] px-2.5 py-0.5 text-[11px] font-semibold text-[#2E6F40]">
-              Lưu bucket riêng tư
-            </span>
-          </div>
+          <h2 className="inline-flex items-center gap-2 text-base font-semibold text-[#18181B]">
+            <ShieldCheck className="h-5 w-5 text-[#E85D2A]" />
+            Gửi ảnh biên lai xác nhận nạp ví
+          </h2>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label htmlFor="topup-amount" className="mb-1 block text-xs font-semibold">
+              <label htmlFor="topup-amount" className="mb-1.5 block text-xs font-semibold text-[#18181B]">
                 Số tiền đã chuyển (VND)
               </label>
               <input
@@ -250,12 +234,12 @@ export function WalletView({
                 step={10000}
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
-                className="w-full rounded-xl border border-[#DFD4C2] bg-[#FAF6EF] px-3.5 py-2 font-bold tabular-nums outline-none focus:border-[#2E6F40] focus:bg-white"
+                className="font-price w-full rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] px-3.5 py-2.5 text-sm font-bold outline-none focus:border-[#18181B] focus:bg-[#FFFFFF]"
               />
             </div>
 
             <div>
-              <label htmlFor="topup-note" className="mb-1 block text-xs font-semibold">
+              <label htmlFor="topup-note" className="mb-1.5 block text-xs font-semibold text-[#18181B]">
                 Ghi chú giao dịch (tùy chọn)
               </label>
               <input
@@ -264,7 +248,7 @@ export function WalletView({
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 placeholder="Ví dụ: Đã CK lúc 20:15"
-                className="w-full rounded-xl border border-[#DFD4C2] bg-[#FAF6EF] px-3.5 py-2 outline-none focus:border-[#2E6F40] focus:bg-white"
+                className="w-full rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] px-3.5 py-2.5 text-sm outline-none focus:border-[#18181B] focus:bg-[#FFFFFF]"
               />
             </div>
           </div>
@@ -272,10 +256,10 @@ export function WalletView({
           <div>
             <label
               htmlFor="bill-proof"
-              className="flex cursor-pointer items-center justify-center gap-2 rounded-2xl border border-dashed border-[#CBBBA3] bg-[#FAF6EF] px-4 py-4 text-sm font-medium text-[#5E5248] hover:border-[#2E6F40]"
+              className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-[#A1A1AA] bg-[#F6F4EF] px-4 py-4 text-sm font-medium text-[#18181B] transition hover:border-[#18181B]"
             >
-              <ImagePlus className="h-5 w-5 text-[#2E6F40]" />
-              <span>{billFile ? billFile.name : "Chọn ảnh bill chuyển khoản (tự nén WebP)"}</span>
+              <ImagePlus className="h-5 w-5 text-[#E85D2A]" />
+              <span>{billFile ? billFile.name : "Chọn ảnh chụp biên lai chuyển khoản"}</span>
               <input
                 id="bill-proof"
                 type="file"
@@ -287,8 +271,8 @@ export function WalletView({
             {billPreview ? (
               <img
                 src={billPreview}
-                alt="Xem trước ảnh bill"
-                className="mt-2 max-h-44 rounded-xl border border-[#EFE7DA] object-contain"
+                alt="Xem trước biên lai"
+                className="mt-2.5 max-h-44 rounded-lg border border-[#E7E5E4] object-contain"
               />
             ) : null}
           </div>
@@ -297,66 +281,63 @@ export function WalletView({
             <button
               type="submit"
               disabled={submitting}
-              className="rounded-xl bg-[#2E6F40] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#245832] disabled:opacity-60"
+              className="rounded-lg bg-[#E85D2A] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#CF4B19] disabled:opacity-60"
             >
-              {submitting ? "Đang gửi bill..." : "Gửi ảnh bill chờ duyệt"}
+              {submitting ? "Đang gửi biên lai..." : "Gửi biên lai chờ duyệt"}
             </button>
 
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={handleSandboxTopup}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#B45309] bg-[#FFF7ED] px-4 py-2.5 text-xs font-semibold text-[#B45309]"
-            >
-              <Sparkles className="h-4 w-4" />
-              Nạp thử (Mô phỏng ngay)
-            </button>
+            {sandboxMode ? (
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={handleSandboxTopup}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#18181B] bg-[#F6F4EF] px-4 py-2.5 text-xs font-semibold text-[#18181B]"
+              >
+                <Sparkles className="h-4 w-4 text-[#E85D2A]" />
+                Nạp thử (Mô phỏng ngay)
+              </button>
+            ) : null}
           </div>
         </form>
       </section>
 
-      {/* Lịch sử phiếu nạp bill & Rút tiền mô phỏng */}
+      {/* Lịch sử phiếu nạp & Sổ biến động ví */}
       <section className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        <div className="rounded-3xl border border-[#E6DCCB] bg-white p-5">
-          <h3 className="text-base font-bold text-[#2C241E]">
-            Phiếu nạp ví của bạn ({topups.length})
+        <div className="rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] p-5">
+          <h3 className="text-base font-semibold text-[#18181B]">
+            Yêu cầu nạp ví của bạn ({topups.length})
           </h3>
           {topups.length === 0 ? (
-            <p className="mt-2 text-xs text-[#6E6257]">Chưa có yêu cầu nạp ví nào.</p>
+            <p className="mt-2 text-xs text-[#71717A]">Chưa có yêu cầu nạp ví nào.</p>
           ) : (
             <ul className="mt-3 space-y-2.5">
               {topups.map((t) => (
                 <li
                   key={t.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#EFE7DA] bg-[#FAF6EF] p-3 text-xs"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] p-3 text-xs"
                 >
                   <div>
-                    <div className="font-bold text-[#2C241E] tabular-nums">
-                      +{formatVND(t.amount)}{" "}
-                      {t.isSandboxCredit ? (
-                        <span className="ml-1 rounded-full bg-[#FFF7ED] px-2 py-0.5 text-[10px] font-semibold text-[#B45309]">
-                          Mô phỏng
-                        </span>
-                      ) : null}
+                    <div className="font-price text-sm font-bold text-[#18181B]">
+                      +{formatVND(t.amount)}
                     </div>
-                    <div className="mt-0.5 text-[#6E6257]">
+                    <div className="mt-0.5 text-[#71717A]">
                       {formatDateTimeVN(t.createdAt)} {t.billNote ? `· ${t.billNote}` : ""}
                     </div>
                   </div>
                   <span
-                    className={`rounded-full px-2.5 py-1 font-semibold ${
+                    className={`rounded-md px-2.5 py-1 font-semibold ${
                       t.billStatus === "manual_verified"
-                        ? "bg-[#E8F2EA] text-[#2E6F40]"
+                        ? "bg-[#FFFFFF] text-[#18181B] border border-[#E7E5E4]"
                         : t.billStatus === "needs_review"
-                          ? "bg-[#FEF2F2] text-[#B91C1C]"
-                          : "bg-[#FEF3C7] text-[#B45309]"
+                          ? "bg-[#FFEDE8] text-[#BA1A1A]"
+                          : "bg-[#FFEDE8] text-[#5D1800]"
                     }`}
                   >
                     {t.billStatus === "manual_verified"
-                      ? "Đã duyệt cộng ví"
+                      ? "Đã cộng vào ví"
                       : t.billStatus === "needs_review"
                         ? "Cần kiểm tra lại"
-                        : "Đang chờ Admin duyệt"}
+                        : "Đang chờ xác nhận"}
                   </span>
                 </li>
               ))}
@@ -364,50 +345,30 @@ export function WalletView({
           )}
         </div>
 
-        <div className="space-y-4 rounded-3xl border border-[#E6DCCB] bg-white p-5">
-          <div className="flex items-center justify-between">
-            <h3 className="inline-flex items-center gap-2 text-base font-bold text-[#2C241E]">
-              <WalletIcon className="h-4 w-4 text-[#2E6F40]" />
-              Rút tiền & Sổ biến động ví
-            </h3>
-          </div>
+        <div className="space-y-3 rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] p-5">
+          <h3 className="inline-flex items-center gap-2 text-base font-semibold text-[#18181B]">
+            <WalletIcon className="h-4 w-4 text-[#E85D2A]" />
+            Biến động số dư gần đây
+          </h3>
 
-          <div className="flex gap-2">
-            <input
-              type="number"
-              min={10000}
-              step={10000}
-              value={withdrawAmount}
-              onChange={(e) => setWithdrawAmount(e.target.value)}
-              className="flex-1 rounded-xl border border-[#DFD4C2] bg-[#FAF6EF] px-3 py-2 text-sm tabular-nums"
-            />
-            <button
-              type="button"
-              onClick={handleWithdraw}
-              className="rounded-xl border border-[#2E6F40] bg-white px-4 py-2 text-xs font-semibold text-[#2E6F40]"
-            >
-              Rút thử (Mô phỏng)
-            </button>
-          </div>
-
-          <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+          <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
             {ledger.length === 0 ? (
-              <p className="text-xs text-[#6E6257]">Chưa có biến động ví.</p>
+              <p className="text-xs text-[#71717A]">Chưa có giao dịch phát sinh.</p>
             ) : (
               ledger.map((entry) => (
                 <div
                   key={entry.id}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-[#EFE7DA] px-3 py-2 text-xs"
+                  className="flex items-center justify-between gap-2 rounded-lg border border-[#E7E5E4] px-3 py-2.5 text-xs"
                 >
                   <div>
-                    <div className="font-medium text-[#2C241E]">{entry.text}</div>
-                    <div className="text-[11px] text-[#6E6257]">
+                    <div className="font-medium text-[#18181B]">{entry.text}</div>
+                    <div className="text-[11px] text-[#71717A]">
                       {formatDateTimeVN(entry.createdAt)}
                     </div>
                   </div>
                   <span
-                    className={`shrink-0 font-bold tabular-nums ${
-                      entry.deltaAvailable >= 0 ? "text-[#2E6F40]" : "text-[#B45309]"
+                    className={`font-price shrink-0 font-bold ${
+                      entry.deltaAvailable >= 0 ? "text-[#E85D2A]" : "text-[#18181B]"
                     }`}
                   >
                     {entry.deltaAvailable >= 0 ? "+" : ""}

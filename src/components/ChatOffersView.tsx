@@ -1,15 +1,20 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { ImagePlus, Send, Sparkles } from "lucide-react";
+import { ArrowLeft, ChevronDown, ImagePlus, Send, Sparkles } from "lucide-react";
 import { toast } from "sonner";
+import { resolveListingImageUrl } from "@/lib/catalog";
 import { formatDateTimeVN, formatVND } from "@/lib/format";
 import { compressImageFile } from "@/lib/image-compress";
 import type {
   ChatMessage,
+  DeliveryMethod,
   Listing,
   Offer,
+  Order,
   Profile,
+  ShippingPayer,
   WantedPost,
 } from "@/types/secondhand";
 
@@ -25,12 +30,15 @@ interface ChatOffersViewProps {
   wantedPosts: WantedPost[];
   messages: ChatMessage[];
   offers: Offer[];
+  orders: Order[];
   virtualPartners: Profile[];
+  sandboxMode: boolean;
   selectedTarget: ActiveChatTarget | null;
   onSelectTarget: (target: ActiveChatTarget) => void;
   onRequireLogin: () => void;
   onRefresh: () => Promise<void>;
   onGoOrders: () => void;
+  onGoWallet: () => void;
 }
 
 export function ChatOffersView({
@@ -39,12 +47,15 @@ export function ChatOffersView({
   wantedPosts,
   messages,
   offers,
+  orders,
   virtualPartners,
+  sandboxMode,
   selectedTarget,
   onSelectTarget,
   onRequireLogin,
   onRefresh,
   onGoOrders,
+  onGoWallet,
 }: ChatOffersViewProps) {
   const [text, setText] = useState("");
   const [chatFile, setChatFile] = useState<File | null>(null);
@@ -55,7 +66,23 @@ export function ChatOffersView({
   const [withdrawOfferId, setWithdrawOfferId] = useState<string | null>(null);
   const [withdrawReason, setWithdrawReason] = useState("");
 
-  // Tổng hợp danh sách hội thoại từ tin nhắn & đề nghị hiện có
+  // Mobile toggle giữa danh sách và khung chat
+  const [mobileShowThread, setMobileShowThread] = useState(Boolean(selectedTarget));
+  const [mobileDeliveryExpanded, setMobileDeliveryExpanded] = useState(false);
+
+  // State cho Thẻ chốt giao nhận
+  const [deliveryMethod, setDeliveryMethod] = useState<DeliveryMethod>("pickup");
+  const [shippingPayer, setShippingPayer] = useState<Exclude<ShippingPayer, "none">>("buyer");
+  const [meetupSpot, setMeetupSpot] = useState("");
+  const [meetupTime, setMeetupTime] = useState("");
+  const [savingDelivery, setSavingDelivery] = useState(false);
+
+  useEffect(() => {
+    if (selectedTarget) {
+      setMobileShowThread(true);
+    }
+  }, [selectedTarget]);
+
   const threads = useMemo(() => {
     const map = new Map<
       string,
@@ -63,7 +90,10 @@ export function ChatOffersView({
         key: string;
         target: ActiveChatTarget;
         title: string;
-        subtitle: string;
+        peerLabel: string;
+        price: number;
+        thumbUrl: string;
+        lastMessage: string;
         lastAt: string;
       }
     >();
@@ -73,36 +103,54 @@ export function ChatOffersView({
         const l = listings.find((x) => x.id === msg.listingId);
         const peer = msg.senderId === currentUser?.id ? msg.peerId : msg.senderId;
         const key = `listing:${msg.listingId}:${peer}`;
-        map.set(key, {
-          key,
-          target: { kind: "listing", id: msg.listingId, peerId: peer },
-          title: l?.title || "Món đồ cũ",
-          subtitle: l ? `Giá ${formatVND(l.price)}` : "Hội thoại món",
-          lastAt: msg.createdAt,
-        });
+        const existing = map.get(key);
+        const lastMsg = msg.text || (msg.imageUrl ? "[Đã gửi ảnh]" : "");
+        if (!existing || new Date(msg.createdAt) >= new Date(existing.lastAt)) {
+          map.set(key, {
+            key,
+            target: { kind: "listing", id: msg.listingId, peerId: peer },
+            title: l?.title || "Món đồ cũ",
+            peerLabel: l ? `${l.sellerId === peer ? l.sellerName : "Hàng xóm"} · ${l.district}` : "Hàng xóm",
+            price: l?.price ?? 0,
+            thumbUrl: l ? resolveListingImageUrl(l) : "",
+            lastMessage: lastMsg,
+            lastAt: msg.createdAt,
+          });
+        }
       } else if (msg.wantedId) {
         const w = wantedPosts.find((x) => x.id === msg.wantedId);
         const peer = msg.senderId === currentUser?.id ? msg.peerId : msg.senderId;
         const key = `wanted:${msg.wantedId}:${peer}`;
-        map.set(key, {
-          key,
-          target: { kind: "wanted", id: msg.wantedId, peerId: peer },
-          title: w ? `Cần mua: ${w.title}` : "Tin cần mua",
-          subtitle: w ? `Ngân sách ${formatVND(w.budget)}` : "Cần mua",
-          lastAt: msg.createdAt,
-        });
+        const existing = map.get(key);
+        const lastMsg = msg.text || (msg.imageUrl ? "[Đã gửi ảnh]" : "");
+        if (!existing || new Date(msg.createdAt) >= new Date(existing.lastAt)) {
+          map.set(key, {
+            key,
+            target: { kind: "wanted", id: msg.wantedId, peerId: peer },
+            title: w ? `Cần mua: ${w.title}` : "Tin cần mua",
+            peerLabel: w ? `${w.posterName} · ${w.district}` : "Tin cần mua",
+            price: w?.budget ?? 0,
+            thumbUrl: w?.imageUrl || "",
+            lastMessage: lastMsg,
+            lastAt: msg.createdAt,
+          });
+        }
       }
     }
 
     for (const off of offers) {
       const peer = off.buyerId === currentUser?.id ? off.sellerId : off.buyerId;
       const key = `listing:${off.primaryListingId}:${peer}`;
+      const l = listings.find((x) => x.id === off.primaryListingId);
       if (!map.has(key)) {
         map.set(key, {
           key,
           target: { kind: "listing", id: off.primaryListingId, peerId: peer },
-          title: off.snapshots[0]?.title || "Đề nghị mua",
-          subtitle: `Đề nghị ${formatVND(off.amount)}`,
+          title: off.snapshots[0]?.title || l?.title || "Đề nghị mua",
+          peerLabel: `${off.buyerId === currentUser?.id ? off.sellerName : off.buyerName}`,
+          price: off.amount,
+          thumbUrl: off.snapshots[0]?.imageUrl || (l ? resolveListingImageUrl(l) : ""),
+          lastMessage: `Đề nghị giá ${formatVND(off.amount)}`,
           lastAt: off.updatedAt,
         });
       }
@@ -134,20 +182,62 @@ export function ChatOffersView({
     if (!activeTarget) return [];
     return messages.filter((m) =>
       activeTarget.kind === "listing"
-        ? m.listingId === activeTarget.id
-        : m.wantedId === activeTarget.id
+        ? m.listingId === activeTarget.id &&
+          (m.senderId === activeTarget.peerId || m.peerId === activeTarget.peerId)
+        : m.wantedId === activeTarget.id &&
+          (m.senderId === activeTarget.peerId || m.peerId === activeTarget.peerId)
     );
   }, [messages, activeTarget]);
 
   const threadOffers = useMemo(() => {
     if (!activeTarget || activeTarget.kind !== "listing") return [];
-    return offers.filter((o) => o.listingIds.includes(activeTarget.id));
+    return offers.filter(
+      (o) =>
+        o.listingIds.includes(activeTarget.id) &&
+        (o.buyerId === activeTarget.peerId || o.sellerId === activeTarget.peerId)
+    );
   }, [offers, activeTarget]);
 
+  // Đơn hàng đang mở gắn với cuộc hội thoại này (nếu đã chốt offer)
+  const activeOrder = useMemo(() => {
+    if (!activeTarget || activeTarget.kind !== "listing") return null;
+    return (
+      orders.find(
+        (o) =>
+          o.listingIds.includes(activeTarget.id) &&
+          (o.buyerId === activeTarget.peerId || o.sellerId === activeTarget.peerId) &&
+          !["cancelled", "refunded"].includes(o.status)
+      ) ?? null
+    );
+  }, [orders, activeTarget]);
+
+  useEffect(() => {
+    if (activeOrder?.delivery) {
+      setDeliveryMethod(activeOrder.delivery.method);
+      if (
+        activeOrder.delivery.payer === "buyer" ||
+        activeOrder.delivery.payer === "seller" ||
+        activeOrder.delivery.payer === "split"
+      ) {
+        setShippingPayer(activeOrder.delivery.payer);
+      }
+      setMeetupSpot(activeOrder.delivery.meetupSpot || activeListing?.meetupSpot || "");
+      setMeetupTime(activeOrder.delivery.meetupTime || "");
+    } else {
+      setDeliveryMethod("pickup");
+      setShippingPayer("buyer");
+      setMeetupSpot(
+        activeListing?.meetupSpot ||
+          (activeListing ? `Sảnh / đầu ngõ khu ${activeListing.district}` : "")
+      );
+      setMeetupTime("");
+    }
+  }, [activeOrder, activeListing]);
+
   const isPeerVirtual = useMemo(() => {
-    if (!activeTarget) return false;
+    if (!sandboxMode || !activeTarget) return false;
     return virtualPartners.some((v) => v.id === activeTarget.peerId);
-  }, [activeTarget, virtualPartners]);
+  }, [sandboxMode, activeTarget, virtualPartners]);
 
   async function handleSendMessage(e: React.FormEvent) {
     e.preventDefault();
@@ -187,7 +277,7 @@ export function ChatOffersView({
   }
 
   async function handleVirtualReply() {
-    if (!currentUser || !activeTarget || !isPeerVirtual) return;
+    if (!sandboxMode || !currentUser || !activeTarget || !isPeerVirtual) return;
     const form = new FormData();
     if (activeTarget.kind === "listing") form.set("listingId", activeTarget.id);
     else form.set("wantedId", activeTarget.id);
@@ -195,11 +285,11 @@ export function ChatOffersView({
     form.set("asVirtualSenderId", activeTarget.peerId);
     form.set(
       "text",
-      "Mình xác nhận món vẫn còn và giữ nguyên tình trạng như mô tả. Bạn có thể gửi đề nghị giá hoặc chốt mua gộp nhé."
+      "Mình xác nhận món vẫn còn như mô tả. Bạn có thể gửi đề nghị giá hoặc chốt lịch hẹn nhé."
     );
     const res = await fetch("/api/messages", { method: "POST", body: form });
     if (res.ok) {
-      toast.success("Đối tác ảo đã phản hồi trong khung chat.");
+      toast.success("Đối tác ảo đã phản hồi.");
       await onRefresh();
     }
   }
@@ -218,21 +308,89 @@ export function ChatOffersView({
       const data = (await res.json()) as { error?: string; order?: unknown };
       if (!res.ok) {
         toast.error(data.error || "Không xử lý được đề nghị.");
+        await onRefresh();
         return;
       }
       toast.success(
         data.order
-          ? "Đã chốt đề nghị và chuyển sang Đơn của tôi!"
+          ? "Đã chốt đề nghị và tạo đơn hàng thành công!"
           : "Đã cập nhật trạng thái đề nghị."
       );
       setCounterOfferId(null);
       setWithdrawOfferId(null);
       await onRefresh();
-      if (data.order) {
-        onGoOrders();
-      }
     } catch {
       toast.error("Lỗi kết nối.");
+    }
+  }
+
+  async function handleConfirmDeliveryCard() {
+    if (!activeTarget || !currentUser) return;
+    const methodLabel =
+      deliveryMethod === "pickup"
+        ? "Tự lấy tại sảnh / đầu ngõ"
+        : deliveryMethod === "seller"
+          ? "Tự giao quanh khu"
+          : "Giao qua hãng";
+    const payerLabel =
+      shippingPayer === "buyer"
+        ? "Người mua"
+        : shippingPayer === "seller"
+          ? "Người bán"
+          : "Chia đôi";
+
+    setSavingDelivery(true);
+    try {
+      if (
+        activeOrder &&
+        (activeOrder.status === "awaiting_delivery" || activeOrder.status === "ready")
+      ) {
+        const res = await fetch(`/api/orders/${activeOrder.id}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "set_delivery",
+            method: deliveryMethod,
+            payer: deliveryMethod === "pickup" ? "none" : shippingPayer,
+            meetupSpot,
+            meetupTime,
+            agreedInChat: true,
+          }),
+        });
+        const json = (await res.json()) as { error?: string };
+        if (!res.ok) {
+          toast.error(json.error || "Không lưu được lịch giao nhận.");
+          return;
+        }
+        toast.success("Đã lưu lịch hẹn giao nhận vào đơn hàng!");
+        await onRefresh();
+        return;
+      }
+
+      // Nếu chưa chốt thành đơn -> gửi thỏa thuận dự kiến trực tiếp vào khung chat
+      const summaryLines = [
+        `[Đề xuất lịch hẹn giao nhận]`,
+        `• Hình thức: ${methodLabel}`,
+        deliveryMethod !== "pickup" ? `• Bên chịu phí ship (ngoài sàn): ${payerLabel}` : null,
+        meetupSpot ? `• Điểm hẹn: ${meetupSpot}` : null,
+        meetupTime ? `• Thời gian: ${meetupTime}` : null,
+      ].filter(Boolean);
+
+      const form = new FormData();
+      if (activeTarget.kind === "listing") form.set("listingId", activeTarget.id);
+      else form.set("wantedId", activeTarget.id);
+      form.set("peerId", activeTarget.peerId);
+      form.set("text", summaryLines.join("\n"));
+
+      const res = await fetch("/api/messages", { method: "POST", body: form });
+      if (!res.ok) {
+        toast.error("Không gửi được đề xuất lịch hẹn.");
+        return;
+      }
+      toast.success("Đã gửi thẻ thỏa thuận giao nhận vào khung chat.");
+      await onRefresh();
+    } finally {
+      setSavingDelivery(false);
     }
   }
 
@@ -241,20 +399,27 @@ export function ChatOffersView({
     if (!raw) return;
     const compressed = await compressImageFile(raw, { maxDimension: 1000, quality: 0.8 });
     setChatFile(compressed);
-    toast.info(`Đã nén ảnh chat WebP (${Math.round(compressed.size / 1024)} KB)`);
+    toast.info("Đã chọn ảnh đính kèm.");
   }
 
   if (!currentUser) {
     return (
-      <div className="rounded-3xl border border-[#E6DCCB] bg-white p-8 text-center">
-        <h1 className="text-xl font-bold">Trao đổi & Đề nghị giá</h1>
-        <p className="mt-2 text-sm text-[#5E5248]">
-          Đăng nhập nhanh bằng tên và SĐT/Email để nhắn thương lượng và theo dõi các đề nghị mua.
+      <div className="flex flex-col items-center rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-6 py-12 text-center">
+        <img
+          src="/brand/empty-chat.png"
+          alt=""
+          width={220}
+          height={135}
+          className="mb-4 h-32 w-auto object-contain"
+        />
+        <h1 className="text-xl font-bold text-[#18181B]">Tin nhắn & Chốt giao nhận</h1>
+        <p className="mt-1.5 max-w-md text-sm text-[#71717A]">
+          Đăng nhập nhanh bằng tên và SĐT/Email để nhắn thương lượng cùng hàng xóm và chốt lịch hẹn.
         </p>
         <button
           type="button"
           onClick={onRequireLogin}
-          className="mt-4 rounded-2xl bg-[#2E6F40] px-5 py-2.5 text-sm font-semibold text-white"
+          className="mt-4 rounded-lg bg-[#E85D2A] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#CF4B19]"
         >
           Đăng nhập ngay
         </button>
@@ -262,20 +427,175 @@ export function ChatOffersView({
     );
   }
 
-  return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-      {/* Cột danh sách hội thoại */}
-      <aside className="rounded-3xl border border-[#E6DCCB] bg-white p-3 lg:col-span-4 lg:h-[calc(100dvh-11rem)] lg:overflow-y-auto">
-        <h2 className="px-2 py-2 text-sm font-bold text-[#2C241E]">
-          Hội thoại & Đề nghị ({threads.length})
-        </h2>
-        {threads.length === 0 ? (
-          <p className="px-2 py-4 text-xs text-[#6E6257]">
-            Chưa có hội thoại nào. Hãy chọn một món ở tab Khám phá rồi bấm &ldquo;Nhắn thương
-            lượng&rdquo; hoặc gửi đề nghị giá.
-          </p>
+  const agreedPrice =
+    activeOrder?.amount ??
+    threadOffers[0]?.counterAmount ??
+    threadOffers[0]?.amount ??
+    activeListing?.price ??
+    activeWanted?.budget ??
+    0;
+
+  const activeThreadSummary = threads.find(
+    (t) =>
+      activeTarget &&
+      t.target.kind === activeTarget.kind &&
+      t.target.id === activeTarget.id &&
+      t.target.peerId === activeTarget.peerId
+  );
+
+  const deliveryCardBody = (
+    <div className="space-y-4">
+      <div className="flex items-center gap-3 border-b border-[#E7E5E4] pb-3.5">
+        {activeListing ? (
+          <img
+            src={resolveListingImageUrl(activeListing) || "/brand/empty-order.png"}
+            alt={activeListing.title}
+            className="h-14 w-14 shrink-0 rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] object-cover"
+          />
         ) : (
-          <div className="space-y-1.5">
+          <img
+            src="/brand/empty-order.png"
+            alt=""
+            className="h-14 w-14 shrink-0 rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] object-contain p-1"
+          />
+        )}
+        <div className="min-w-0 flex-1">
+          <h3 className="text-sm font-semibold text-[#18181B]">Thẻ chốt giao nhận</h3>
+          {agreedPrice > 0 ? (
+            <p className="font-price text-base font-bold text-[#18181B]">
+              Giá chốt: {formatVND(agreedPrice)}
+            </p>
+          ) : null}
+          {activeOrder ? (
+            <button
+              type="button"
+              onClick={onGoOrders}
+              className="text-xs font-semibold text-[#E85D2A] hover:underline"
+            >
+              Đơn {activeOrder.orderCode} →
+            </button>
+          ) : (
+            <p className="text-xs text-[#71717A]">Thỏa thuận trước hoặc lưu thẳng vào đơn</p>
+          )}
+        </div>
+      </div>
+
+      {/* 3 chế độ giao nhận */}
+      <div className="space-y-2">
+        <span className="block text-xs font-semibold text-[#18181B]">Hình thức giao nhận</span>
+        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3 lg:grid-cols-1">
+          {(
+            [
+              ["pickup", "Tự lấy tại sảnh / đầu ngõ"],
+              ["seller", "Tự giao quanh khu"],
+              ["platform", "Giao qua hãng"],
+            ] as const
+          ).map(([val, label]) => (
+            <button
+              key={val}
+              type="button"
+              onClick={() => setDeliveryMethod(val)}
+              className={`rounded-md px-3 py-2 text-left text-xs font-medium transition ${
+                deliveryMethod === val
+                  ? "bg-[#E85D2A] font-semibold text-white"
+                  : "border border-[#E7E5E4] bg-[#FFFFFF] text-[#18181B] hover:bg-[#E7E5E4]/50"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Khi chọn giao hàng -> hiện 3 chip Bên chịu phí ship */}
+      {deliveryMethod === "seller" || deliveryMethod === "platform" ? (
+        <div className="space-y-2 rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] p-3">
+          <span className="block text-xs font-semibold text-[#18181B]">Bên chịu phí ship</span>
+          <div className="grid grid-cols-3 gap-1.5">
+            {(
+              [
+                ["buyer", "Người mua"],
+                ["seller", "Người bán"],
+                ["split", "Chia đôi"],
+              ] as const
+            ).map(([pVal, pLabel]) => (
+              <button
+                key={pVal}
+                type="button"
+                onClick={() => setShippingPayer(pVal)}
+                className={`rounded-md px-2 py-1.5 text-center text-xs font-medium transition ${
+                  shippingPayer === pVal
+                    ? "bg-[#18181B] text-white"
+                    : "border border-[#E7E5E4] bg-[#F6F4EF] text-[#18181B]"
+                }`}
+              >
+                {pLabel}
+              </button>
+            ))}
+          </div>
+          <p className="text-[11px] leading-relaxed text-[#71717A]">
+            Lưu thỏa thuận hiển thị trên đơn, tự thanh toán cước ngoài sàn (không trừ vào ví tiền hàng).
+          </p>
+        </div>
+      ) : null}
+
+      <div className="space-y-2">
+        <input
+          type="text"
+          value={meetupSpot}
+          onChange={(e) => setMeetupSpot(e.target.value)}
+          placeholder="Điểm hẹn (VD: Sảnh R4 Royal City)"
+          className="w-full rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-3 py-2 text-xs text-[#18181B] outline-none focus:border-[#18181B]"
+        />
+        <input
+          type="text"
+          value={meetupTime}
+          onChange={(e) => setMeetupTime(e.target.value)}
+          placeholder="Giờ hẹn (VD: 19:30 tối nay)"
+          className="w-full rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-3 py-2 text-xs text-[#18181B] outline-none focus:border-[#18181B]"
+        />
+      </div>
+
+      <button
+        type="button"
+        disabled={savingDelivery}
+        onClick={handleConfirmDeliveryCard}
+        className="w-full rounded-lg bg-[#18181B] px-4 py-2.5 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-60"
+      >
+        {savingDelivery ? "Đang lưu..." : "Xác nhận lịch hẹn"}
+      </button>
+    </div>
+  );
+
+  return (
+    <div className="grid min-h-[70dvh] grid-cols-1 overflow-hidden rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] lg:h-[calc(100dvh-10.5rem)] lg:grid-cols-12">
+      {/* Cột trái (3 col): Danh sách hội thoại */}
+      <aside
+        className={`flex flex-col border-b border-[#E7E5E4] bg-[#F6F4EF] lg:col-span-3 lg:border-r lg:border-b-0 lg:overflow-y-auto ${
+          mobileShowThread && activeTarget ? "hidden lg:flex" : "flex"
+        }`}
+      >
+        <div className="flex items-center justify-between border-b border-[#E7E5E4] p-4">
+          <h1 className="text-[16px] font-semibold text-[#18181B]">
+            Tin nhắn ({threads.length})
+          </h1>
+        </div>
+
+        {threads.length === 0 ? (
+          <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
+            <img
+              src="/brand/empty-chat.png"
+              alt=""
+              width={180}
+              height={110}
+              className="mb-3 h-24 w-auto object-contain"
+            />
+            <p className="text-xs leading-relaxed text-[#71717A]">
+              Chưa có hội thoại nào. Hãy chọn một món đồ quanh khu rồi bấm &ldquo;Nhắn thương lượng&rdquo; nhé.
+            </p>
+          </div>
+        ) : (
+          <div className="divide-y divide-[#E7E5E4]">
             {threads.map((t) => {
               const isSelected =
                 activeTarget?.kind === t.target.kind &&
@@ -285,17 +605,38 @@ export function ChatOffersView({
                 <button
                   key={t.key}
                   type="button"
-                  onClick={() => onSelectTarget(t.target)}
-                  className={`w-full rounded-2xl border p-3 text-left transition ${
-                    isSelected
-                      ? "border-[#2E6F40] bg-[#E8F2EA]"
-                      : "border-transparent bg-[#FAF6EF] hover:border-[#DFD4C2]"
+                  onClick={() => {
+                    onSelectTarget(t.target);
+                    setMobileShowThread(true);
+                  }}
+                  className={`flex w-full items-start gap-3 p-3.5 text-left transition ${
+                    isSelected ? "bg-[#FFFFFF]" : "hover:bg-[#FFFFFF]/60"
                   }`}
                 >
-                  <div className="line-clamp-1 text-sm font-bold text-[#2C241E]">{t.title}</div>
-                  <div className="mt-0.5 flex items-center justify-between text-xs text-[#5E5248]">
-                    <span>{t.subtitle}</span>
-                    <span>{formatDateTimeVN(t.lastAt)}</span>
+                  {t.thumbUrl ? (
+                    <img
+                      src={t.thumbUrl}
+                      alt=""
+                      className="h-11 w-11 shrink-0 rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] text-xs font-bold text-[#71717A]">
+                      Si
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-[13px] font-semibold text-[#18181B]">
+                        {t.peerLabel}
+                      </span>
+                      {t.price > 0 ? (
+                        <span className="font-price shrink-0 text-xs font-bold text-[#18181B]">
+                          {formatVND(t.price)}
+                        </span>
+                      ) : null}
+                    </div>
+                    <p className="truncate text-xs font-medium text-[#18181B]">{t.title}</p>
+                    <p className="truncate text-xs text-[#71717A]">{t.lastMessage}</p>
                   </div>
                 </button>
               );
@@ -304,56 +645,123 @@ export function ChatOffersView({
         )}
       </aside>
 
-      {/* Khung chat cố định theo chiều cao màn hình (viewport-pinned) */}
-      <section className="flex h-[72dvh] flex-col overflow-hidden rounded-3xl border border-[#E6DCCB] bg-white lg:col-span-8 lg:h-[calc(100dvh-11rem)]">
+      {/* Cột giữa (5 col): Khung chat & Offer */}
+      <section
+        className={`flex h-[calc(100dvh-11.5rem)] flex-col bg-[#FFFFFF] lg:col-span-5 lg:h-full lg:border-r lg:border-[#E7E5E4] ${
+          !mobileShowThread || !activeTarget ? "hidden lg:flex" : "flex"
+        }`}
+      >
         {!activeTarget ? (
-          <div className="flex flex-1 items-center justify-center p-6 text-sm text-[#6E6257]">
-            Chọn một cuộc trò chuyện bên trái để xem tin nhắn và đề nghị giá.
+          <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
+            <img
+              src="/brand/empty-chat.png"
+              alt=""
+              width={200}
+              height={120}
+              className="mb-3 h-28 w-auto object-contain"
+            />
+            <p className="text-sm text-[#71717A]">
+              Chọn một cuộc trò chuyện bên trái để xem tin nhắn và chốt lịch hẹn.
+            </p>
           </div>
         ) : (
           <>
-            <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EFE7DA] bg-[#FAF6EF] px-4 py-3">
-              <div>
-                <h1 className="text-sm font-bold text-[#2C241E]">
-                  {activeListing?.title || activeWanted?.title || "Cuộc trò chuyện"}
-                </h1>
-                <p className="text-xs text-[#5E5248]">
-                  {activeListing
-                    ? `Giá niêm yết ${formatVND(activeListing.price)} · ${activeListing.district}`
-                    : activeWanted
-                      ? `Ngân sách ${formatVND(activeWanted.budget)} · ${activeWanted.district}`
-                      : ""}
-                </p>
-              </div>
-              {isPeerVirtual ? (
+            <header className="flex shrink-0 items-center justify-between gap-2 border-b border-[#E7E5E4] px-4 py-3">
+              <div className="flex min-w-0 items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={handleVirtualReply}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#2E6F40] bg-white px-3 py-1.5 text-xs font-semibold text-[#2E6F40]"
+                  onClick={() => setMobileShowThread(false)}
+                  aria-label="Quay lại danh sách hội thoại"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#E7E5E4] text-[#18181B] lg:hidden"
                 >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  Giả lập đối tác ảo trả lời
+                  <ArrowLeft className="h-4 w-4" />
                 </button>
-              ) : null}
+                <div className="min-w-0">
+                  <h2 className="truncate text-sm font-semibold text-[#18181B]">
+                    {activeThreadSummary?.peerLabel ||
+                      activeListing?.sellerName ||
+                      activeWanted?.posterName ||
+                      "Hàng xóm"}
+                  </h2>
+                  <p className="truncate text-xs text-[#71717A]">
+                    {activeListing
+                      ? `${activeListing.title} · ${formatVND(activeListing.price)}`
+                      : activeWanted
+                        ? `${activeWanted.title} · Ngân sách ${formatVND(activeWanted.budget)}`
+                        : "Hội thoại"}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-2">
+                {activeListing ? (
+                  <Link
+                    href={`/items/${activeListing.id}`}
+                    className="rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-2.5 py-1.5 text-xs font-medium text-[#18181B] hover:bg-[#F6F4EF]"
+                  >
+                    Xem món
+                  </Link>
+                ) : null}
+                {isPeerVirtual ? (
+                  <button
+                    type="button"
+                    onClick={handleVirtualReply}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] px-2.5 py-1.5 text-xs font-medium text-[#18181B]"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-[#E85D2A]" />
+                    Giả lập
+                  </button>
+                ) : null}
+              </div>
             </header>
 
+            {/* Mobile: Thẻ chốt giao nhận thu gọn ngay dưới header chat */}
+            <div className="shrink-0 border-b border-[#E7E5E4] bg-[#F6F4EF] px-4 py-2.5 lg:hidden">
+              <button
+                type="button"
+                onClick={() => setMobileDeliveryExpanded((v) => !v)}
+                className="flex w-full items-center justify-between gap-2 text-left"
+              >
+                <div className="text-xs">
+                  <span className="font-semibold text-[#18181B]">Thẻ chốt giao nhận</span>
+                  {agreedPrice > 0 ? (
+                    <span className="font-price ml-2 font-bold text-[#E85D2A]">
+                      {formatVND(agreedPrice)}
+                    </span>
+                  ) : null}
+                </div>
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-[#18181B]">
+                  {mobileDeliveryExpanded ? "Thu gọn" : "Chọn giao nhận"}
+                  <ChevronDown
+                    className={`h-4 w-4 transition-transform ${
+                      mobileDeliveryExpanded ? "rotate-180" : ""
+                    }`}
+                  />
+                </span>
+              </button>
+              {mobileDeliveryExpanded ? (
+                <div className="mt-3 border-t border-[#E7E5E4] pt-3">{deliveryCardBody}</div>
+              ) : null}
+            </div>
+
             <div className="flex-1 space-y-3 overflow-y-auto p-4">
-              {/* Đề nghị giá thuộc luồng chat này */}
               {threadOffers.map((off) => {
                 const isBuyer = off.buyerId === currentUser.id;
                 const isSeller = off.sellerId === currentUser.id;
-                const sellerIsVirtual = virtualPartners.some((v) => v.id === off.sellerId);
+                const sellerIsVirtual =
+                  sandboxMode && virtualPartners.some((v) => v.id === off.sellerId);
+
                 return (
                   <div
                     key={off.id}
-                    className="rounded-2xl border border-[#DCE8DC] bg-[#F5FAF5] p-3.5 text-xs"
+                    className="space-y-2 rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] p-3.5 text-xs"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-bold text-[#2E6F40]">
+                      <span className="font-price text-sm font-bold text-[#18181B]">
                         Đề nghị {off.snapshots.length > 1 ? `mua gộp ${off.snapshots.length} món` : ""}:{" "}
                         {formatVND(off.amount)}
                       </span>
-                      <span className="rounded-full bg-white px-2.5 py-0.5 font-semibold text-[#4A4038]">
+                      <span className="rounded-md bg-[#FFFFFF] px-2 py-0.5 text-[11px] font-medium text-[#18181B] border border-[#E7E5E4]">
                         {off.status === "pending"
                           ? "Đang chờ chủ món"
                           : off.status === "countered"
@@ -361,27 +769,60 @@ export function ChatOffersView({
                             : off.status === "accepted"
                               ? "Đã chốt thành đơn"
                               : off.status === "superseded"
-                                ? "Đã có người khác chốt · Đã hoàn tiền"
-                                : off.status === "withdrawn"
-                                  ? "Đã rút · Đã hoàn tiền"
-                                  : off.status === "rejected"
-                                    ? "Từ chối · Đã hoàn tiền"
-                                    : off.status}
+                                ? "Món đã có người chốt trước"
+                                : off.status === "insufficient_balance"
+                                  ? "Đã tự hủy (chưa đủ số dư)"
+                                  : off.status === "withdrawn"
+                                    ? "Người mua đã rút"
+                                    : off.status === "rejected"
+                                      ? "Người bán từ chối"
+                                      : off.status === "expired"
+                                        ? "Hết hạn 24 giờ"
+                                        : off.status}
                       </span>
                     </div>
 
-                    <div className="mt-1 text-[#5E5248]">
-                      Món: {off.snapshots.map((s) => s.title).join(", ")}
+                    <div className="text-[#71717A]">
+                      Món: <span className="text-[#18181B]">{off.snapshots.map((s) => s.title).join(", ")}</span>
                     </div>
 
+                    {isBuyer &&
+                    off.needsTopup &&
+                    off.fundingDeadlineAt &&
+                    (off.status === "pending" || off.status === "countered") ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-[#FFEDE8] px-2.5 py-2 text-[#5D1800]">
+                        <span>
+                          Ví cần nạp đủ tiền trước{" "}
+                          <strong>{formatDateTimeVN(off.fundingDeadlineAt)}</strong> để giữ đề nghị.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={onGoWallet}
+                          className="font-semibold text-[#E85D2A] underline underline-offset-2"
+                        >
+                          Nạp ví →
+                        </button>
+                      </div>
+                    ) : null}
+
+                    {off.status === "accepted" && off.orderId ? (
+                      <button
+                        type="button"
+                        onClick={onGoOrders}
+                        className="font-semibold text-[#E85D2A] hover:underline"
+                      >
+                        Xem đơn hàng đã chốt →
+                      </button>
+                    ) : null}
+
                     {(off.status === "pending" || off.status === "countered") && (
-                      <div className="mt-3 flex flex-wrap gap-2">
+                      <div className="flex flex-wrap gap-2 pt-1">
                         {isSeller && off.status === "pending" ? (
                           <>
                             <button
                               type="button"
                               onClick={() => handleOfferAction(off.id, "accept")}
-                              className="rounded-xl bg-[#2E6F40] px-3 py-1.5 font-semibold text-white"
+                              className="rounded-lg bg-[#E85D2A] px-3 py-1.5 font-semibold text-white hover:bg-[#CF4B19]"
                             >
                               Chấp nhận chốt đơn
                             </button>
@@ -391,14 +832,14 @@ export function ChatOffersView({
                                 setCounterOfferId(off.id);
                                 setCounterPrice(String(off.amount));
                               }}
-                              className="rounded-xl border border-[#2E6F40] bg-white px-3 py-1.5 font-semibold text-[#2E6F40]"
+                              className="rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-3 py-1.5 font-semibold text-[#18181B]"
                             >
                               Đề nghị giá khác
                             </button>
                             <button
                               type="button"
                               onClick={() => handleOfferAction(off.id, "reject")}
-                              className="rounded-xl border border-[#DFD4C2] bg-white px-3 py-1.5 font-semibold text-[#6E6257]"
+                              className="rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-3 py-1.5 font-medium text-[#71717A]"
                             >
                               Từ chối
                             </button>
@@ -410,14 +851,14 @@ export function ChatOffersView({
                             <button
                               type="button"
                               onClick={() => handleOfferAction(off.id, "accept_counter")}
-                              className="rounded-xl bg-[#2E6F40] px-3 py-1.5 font-semibold text-white"
+                              className="rounded-lg bg-[#E85D2A] px-3 py-1.5 font-semibold text-white hover:bg-[#CF4B19]"
                             >
                               Đồng ý giá mới ({formatVND(off.counterAmount ?? off.amount)})
                             </button>
                             <button
                               type="button"
                               onClick={() => handleOfferAction(off.id, "decline_counter")}
-                              className="rounded-xl border border-[#DFD4C2] bg-white px-3 py-1.5 font-semibold text-[#5E5248]"
+                              className="rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-3 py-1.5 font-medium text-[#18181B]"
                             >
                               Giữ giá cũ
                             </button>
@@ -431,7 +872,7 @@ export function ChatOffersView({
                               setWithdrawOfferId(off.id);
                               setWithdrawReason("");
                             }}
-                            className="rounded-xl border border-[#DFD4C2] bg-white px-3 py-1.5 font-semibold text-[#6E6257]"
+                            className="rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-3 py-1.5 font-medium text-[#71717A]"
                           >
                             Rút đề nghị
                           </button>
@@ -441,7 +882,7 @@ export function ChatOffersView({
                           <button
                             type="button"
                             onClick={() => handleOfferAction(off.id, "virtual_accept")}
-                            className="inline-flex items-center gap-1 rounded-xl border border-[#B45309] bg-[#FFF7ED] px-3 py-1.5 font-semibold text-[#B45309]"
+                            className="inline-flex items-center gap-1 rounded-lg bg-[#18181B] px-3 py-1.5 font-semibold text-white"
                           >
                             <Sparkles className="h-3.5 w-3.5" />
                             Giả lập đối tác ảo đồng ý
@@ -451,12 +892,12 @@ export function ChatOffersView({
                     )}
 
                     {counterOfferId === off.id ? (
-                      <div className="mt-2.5 flex gap-2">
+                      <div className="flex gap-2 pt-1">
                         <input
                           type="number"
                           value={counterPrice}
                           onChange={(e) => setCounterPrice(e.target.value)}
-                          className="w-40 rounded-lg border border-[#DFD4C2] bg-white px-2.5 py-1.5 tabular-nums"
+                          className="font-price w-40 rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-2.5 py-1.5 font-bold outline-none focus:border-[#18181B]"
                         />
                         <button
                           type="button"
@@ -465,7 +906,7 @@ export function ChatOffersView({
                               amount: Math.round(Number(counterPrice)),
                             })
                           }
-                          className="rounded-lg bg-[#2E6F40] px-3 py-1.5 font-semibold text-white"
+                          className="rounded-lg bg-[#18181B] px-3 py-1.5 font-semibold text-white"
                         >
                           Gửi giá
                         </button>
@@ -473,13 +914,13 @@ export function ChatOffersView({
                     ) : null}
 
                     {withdrawOfferId === off.id ? (
-                      <div className="mt-2.5 flex flex-wrap gap-2">
+                      <div className="flex flex-wrap gap-2 pt-1">
                         <input
                           type="text"
                           value={withdrawReason}
                           onChange={(e) => setWithdrawReason(e.target.value)}
                           placeholder="Nhập lý do rút đề nghị..."
-                          className="min-w-48 flex-1 rounded-lg border border-[#DFD4C2] bg-white px-2.5 py-1.5"
+                          className="min-w-44 flex-1 rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-2.5 py-1.5"
                         />
                         <button
                           type="button"
@@ -488,9 +929,9 @@ export function ChatOffersView({
                               reason: withdrawReason,
                             })
                           }
-                          className="rounded-lg bg-[#B45309] px-3 py-1.5 font-semibold text-white"
+                          className="rounded-lg bg-[#18181B] px-3 py-1.5 font-semibold text-white"
                         >
-                          Xác nhận rút & hoàn tiền
+                          Xác nhận rút
                         </button>
                       </div>
                     ) : null}
@@ -505,14 +946,11 @@ export function ChatOffersView({
                     key={msg.id}
                     className={`flex flex-col ${mine ? "items-end" : "items-start"}`}
                   >
-                    <span className="mb-1 text-[11px] text-[#6E6257]">
-                      {msg.senderName} · {formatDateTimeVN(msg.createdAt)}
-                    </span>
                     <div
-                      className={`max-w-[82%] rounded-2xl px-3.5 py-2.5 text-sm ${
+                      className={`max-w-[85%] rounded-lg px-3.5 py-2.5 text-sm leading-relaxed ${
                         mine
-                          ? "bg-[#2E6F40] text-white"
-                          : "border border-[#E6DCCB] bg-[#FAF6EF] text-[#2C241E]"
+                          ? "bg-[#E85D2A] text-white"
+                          : "bg-[#F6F4EF] text-[#18181B]"
                       }`}
                     >
                       {msg.text ? <p className="whitespace-pre-wrap">{msg.text}</p> : null}
@@ -520,10 +958,13 @@ export function ChatOffersView({
                         <img
                           src={msg.imageUrl}
                           alt="Ảnh trong chat"
-                          className="mt-2 max-h-56 rounded-xl object-contain"
+                          className="mt-2 max-h-56 rounded-lg object-contain"
                         />
                       ) : null}
                     </div>
+                    <span className="mt-1 text-[11px] text-[#71717A] tabular-nums">
+                      {msg.senderName} · {formatDateTimeVN(msg.createdAt)}
+                    </span>
                   </div>
                 );
               })}
@@ -531,14 +972,14 @@ export function ChatOffersView({
 
             <form
               onSubmit={handleSendMessage}
-              className="flex flex-wrap items-center gap-2 border-t border-[#EFE7DA] bg-[#FFFDF9] p-3"
+              className="flex shrink-0 items-center gap-2 border-t border-[#E7E5E4] bg-[#FFFFFF] p-3"
             >
               <label
                 htmlFor="chat-photo"
-                aria-label="Đính kèm ảnh nén WebP"
-                className="inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-[#DFD4C2] bg-white text-[#5E5248] hover:bg-[#FAF6EF]"
+                aria-label="Đính kèm ảnh"
+                className="inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] text-[#18181B] hover:bg-[#F6F4EF]"
               >
-                <ImagePlus className="h-5 w-5" />
+                <ImagePlus className="h-5 w-5" strokeWidth={1.75} />
                 <input
                   id="chat-photo"
                   type="file"
@@ -554,24 +995,40 @@ export function ChatOffersView({
                 onChange={(e) => setText(e.target.value)}
                 placeholder={
                   chatFile
-                    ? `Đã chọn ảnh (${chatFile.name}) · Nhập thêm lời nhắn...`
+                    ? `Đã chọn ảnh (${chatFile.name}) · Nhập lời nhắn...`
                     : "Nhắn hỏi tình trạng món hoặc hẹn giờ xem..."
                 }
-                className="min-w-0 flex-1 rounded-xl border border-[#DFD4C2] bg-[#FAF6EF] px-3.5 py-2 text-sm outline-none focus:border-[#2E6F40] focus:bg-white"
+                className="min-w-0 flex-1 rounded-lg border border-transparent bg-[#F6F4EF] px-3.5 py-2 text-sm text-[#18181B] placeholder:text-[#71717A] outline-none focus:border-[#18181B] focus:bg-white"
               />
 
               <button
                 type="submit"
                 disabled={sending}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#2E6F40] px-4 py-2 text-sm font-semibold text-white hover:bg-[#245832] disabled:opacity-60"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[#E85D2A] px-4 py-2 text-sm font-semibold text-white hover:bg-[#CF4B19] disabled:opacity-60"
               >
                 <Send className="h-4 w-4" />
-                Gửi
+                <span>Gửi</span>
               </button>
             </form>
           </>
         )}
       </section>
+
+      {/* Cột phải (4 col): Thẻ chốt giao nhận ghim cố định trên Desktop */}
+      <aside className="hidden bg-[#F6F4EF] p-5 lg:col-span-4 lg:flex lg:flex-col lg:overflow-y-auto">
+        {activeTarget ? (
+          deliveryCardBody
+        ) : (
+          <div className="flex flex-1 flex-col items-center justify-center text-center text-xs text-[#71717A]">
+            <img
+              src="/brand/empty-order.png"
+              alt=""
+              className="mb-3 h-24 w-auto object-contain"
+            />
+            Chọn hội thoại để thống nhất điểm hẹn và phương án giao nhận.
+          </div>
+        )}
+      </aside>
     </div>
   );
 }

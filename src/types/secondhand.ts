@@ -1,5 +1,5 @@
 /**
- * Kiểu dữ liệu cốt lõi cho Sàn 2nd hand Chợ Nhà Mình.
+ * Kiểu dữ liệu cốt lõi cho Sàn đồ cũ siêu cục bộ Sạp đồ Si.
  */
 
 export type District =
@@ -40,7 +40,8 @@ export type OfferStatus =
   | "withdrawn"
   | "expired"
   | "superseded"
-  | "listing_changed";
+  | "listing_changed"
+  | "insufficient_balance";
 
 export type OrderStatus =
   | "awaiting_delivery"
@@ -49,12 +50,15 @@ export type OrderStatus =
   | "completed"
   | "cancelled"
   | "disputed"
+  | "needs_reconciliation"
   | "refunded"
   | "return_requested"
   | "return_approved"
   | "return_in_transit";
 
 export type DeliveryMethod = "pickup" | "seller" | "platform";
+
+export type ShippingPayer = "buyer" | "seller" | "split" | "none";
 
 export type BillStatus = "pending" | "manual_verified" | "needs_review";
 
@@ -108,8 +112,10 @@ export interface Listing {
   category: Category;
   condition: ItemCondition;
   district: District;
+  meetupSpot: string;
   negotiable: boolean;
   imageUrl: string;
+  imageUrls: string[];
   status: ListingStatus;
   confirmedAt: string;
   urgentFair: boolean;
@@ -128,6 +134,8 @@ export interface WantedPost {
   description: string;
   budget: number;
   district: District;
+  meetupSpot: string;
+  imageUrl: string;
   status: "open" | "closed";
   createdAt: string;
   updatedAt: string;
@@ -177,6 +185,8 @@ export interface Offer {
   withdrawReason: string | null;
   orderId: string | null;
   snapshots: OrderProductSnapshot[];
+  needsTopup?: boolean;
+  fundingDeadlineAt?: string | null;
   expiresAt: string;
   history: TimelineEvent[];
   createdAt: string;
@@ -197,13 +207,20 @@ export interface ShippingQuote {
 
 export interface OrderDelivery {
   method: DeliveryMethod;
+  meetupSpot?: string;
+  meetupTime?: string;
   senderAddress?: string;
   recipientAddress?: string;
-  payer: "buyer" | "seller" | "none";
+  payer: ShippingPayer;
   fee: number | null;
   shipping?: ShippingQuote | null;
   agreedInChat?: boolean;
-  paymentStatus: "not_required" | "unpaid_demo" | "paid_demo" | "refunded_demo";
+  paymentStatus:
+    | "not_required"
+    | "outside_platform"
+    | "unpaid_demo"
+    | "paid_demo"
+    | "refunded_demo";
   payment?: {
     payer: "buyer" | "seller";
     sourceId: string;
@@ -241,10 +258,13 @@ export interface Order {
   reminders: number[];
   cancelReason: string | null;
   dispute: {
+    kind?: "dispute" | "reconciliation";
     reason: string;
     status: "open" | "resolved";
     outcome?: "refund" | "complete";
     returnRequired?: boolean;
+    requestedBy?: string;
+    requestedByName?: string;
     openedAt: string;
     resolvedAt?: string;
   } | null;
@@ -334,8 +354,23 @@ export interface LedgerEntry {
   createdAt: string;
 }
 
+export interface SellerStats {
+  completedCount: number;
+  lastActiveAt: string | null;
+  responseRate: number | null;
+}
+
+export interface MarketplaceStats {
+  savedCountByListing: Record<string, number>;
+  inquiryCountByListing: Record<string, number>;
+  sellerStatsByProfile: Record<string, SellerStats>;
+}
+
 export interface BootstrapPayload {
   storageMode: "supabase" | "local";
+  sandboxMode: boolean;
+  feedbackFormUrl: string;
+  isAdmin: boolean;
   currentUser: Profile | null;
   wallet: Wallet | null;
   settings: ShopSettings;
@@ -350,4 +385,5 @@ export interface BootstrapPayload {
   reviews: Review[];
   ledger: LedgerEntry[];
   virtualPartners: Profile[];
+  stats: MarketplaceStats;
 }

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
-import { refundOrderHold } from "@/lib/domain";
+import { refundOrderHold, resolveReconciliationInContext } from "@/lib/domain";
 import { mutateDatabaseState } from "@/lib/storage";
 
 export async function PATCH(
@@ -49,6 +49,25 @@ export async function PATCH(
         order.returnRequest.status = "confirmed";
         order.returnRequest.confirmedAt = nowIso;
         refundOrderHold(state, order, false, nowIso);
+        return { order };
+      }
+
+      if (action === "resolve_reconciliation") {
+        const outcome =
+          body.outcome === "complete"
+            ? "complete"
+            : body.outcome === "refund"
+              ? "refund"
+              : null;
+        if (!outcome) {
+          return { error: "Kết quả đối soát chưa hợp lệ.", status: 400 as const };
+        }
+        const order = resolveReconciliationInContext(
+          state,
+          id,
+          outcome,
+          String(body.reason ?? "")
+        );
         return { order };
       }
 

@@ -3,6 +3,7 @@ import { readLocalPublicUpload } from "@/lib/storage";
 
 const ALLOWED_PUBLIC_FOLDERS = new Set([
   "listings",
+  "wanted",
   "chat",
   "handover",
   "qr",

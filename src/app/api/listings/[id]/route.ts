@@ -56,6 +56,9 @@ export async function PATCH(
       if (body.district !== undefined) {
         listing.district = normalizeDistrict(body.district);
       }
+      if (typeof body.meetupSpot === "string") {
+        listing.meetupSpot = body.meetupSpot.trim().slice(0, 120);
+      }
       if (body.negotiable !== undefined) {
         listing.negotiable = Boolean(body.negotiable);
       }

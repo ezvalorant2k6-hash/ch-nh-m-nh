@@ -1,17 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { jsonError, resolveCurrentProfile } from "@/lib/api-helpers";
+import { isSandboxModeEnabled } from "@/lib/catalog";
 import {
   cancelOrderInContext,
   confirmBuyInContext,
   openDisputeInContext,
-  payOrderDeliveryInContext,
   receiveOrderInContext,
   refundOrderHold,
+  requestReconciliationInContext,
   setOrderDeliveryInContext,
   shipOrderInContext,
 } from "@/lib/domain";
 import { mutateDatabaseState, savePublicUpload } from "@/lib/storage";
-import type { DeliveryMethod, Review } from "@/types/secondhand";
+import type { DeliveryMethod, Review, ShippingPayer } from "@/types/secondhand";
 
 export async function POST(
   req: NextRequest,
@@ -31,7 +32,7 @@ export async function POST(
       const file = form.get("handoverImage");
       if (file instanceof File && file.size > 0) {
         if (file.size > 4 * 1024 * 1024) {
-          return jsonError("Ảnh bàn giao sau nén cần nhỏ hơn 4MB.");
+          return jsonError("Ảnh bàn giao cần nhỏ hơn 4MB.");
         }
         handoverImageUrl = await savePublicUpload("handover", file);
       }
@@ -60,45 +61,23 @@ export async function POST(
             orderId: id,
             actorId: user.id,
             method: String(body.method ?? "") as DeliveryMethod,
+            meetupSpot: typeof body.meetupSpot === "string" ? body.meetupSpot : "",
+            meetupTime: typeof body.meetupTime === "string" ? body.meetupTime : "",
             senderAddress: String(body.senderAddress ?? ""),
             recipientAddress: String(body.recipientAddress ?? ""),
-            payer: body.payer as "buyer" | "seller" | undefined,
-            agreedInChat: Boolean(body.agreedInChat),
+            payer: body.payer as ShippingPayer | undefined,
+            agreedInChat: Boolean(body.agreedInChat ?? true),
           });
           return { order };
-        }
-        case "pay_delivery": {
-          const order = payOrderDeliveryInContext(state, id, user.id);
-          return { order };
-        }
-        case "request_pickup": {
-          if (targetOrder.buyerId !== user.id && targetOrder.sellerId !== user.id) {
-            return { error: "Bạn không thuộc đơn hàng này.", status: 403 as const };
-          }
-          if (targetOrder.status !== "ready" || targetOrder.delivery?.method !== "platform") {
-            return { error: "Đơn chưa chọn dịch vụ giao của sàn.", status: 400 as const };
-          }
-          if (!targetOrder.buyConfirmedAt) {
-            return { error: "Người mua cần xác nhận tiếp tục mua trước khi đặt lấy.", status: 400 as const };
-          }
-          if (!["paid_demo", "not_required"].includes(targetOrder.delivery.paymentStatus)) {
-            return { error: "Cần thanh toán cước trước khi đặt lấy.", status: 400 as const };
-          }
-          const nowIso = new Date().toISOString();
-          targetOrder.delivery.status = "pickup_requested";
-          targetOrder.delivery.requestedAt = nowIso;
-          targetOrder.updatedAt = nowIso;
-          targetOrder.history.push({
-            at: nowIso,
-            text: "Đã đặt lịch lấy hàng mô phỏng (chưa điều phối tài xế thật).",
-          });
-          return { order: targetOrder };
         }
         case "ship_order": {
           const order = shipOrderInContext(state, id, user.id, handoverImageUrl, false);
           return { order };
         }
         case "virtual_ship": {
+          if (!isSandboxModeEnabled()) {
+            return { error: "Chức năng mô phỏng đang tắt.", status: 403 as const };
+          }
           if (targetOrder.buyerId !== user.id) {
             return { error: "Chỉ người mua đơn đối tác ảo mới bấm bước mô phỏng này.", status: 403 as const };
           }
@@ -121,6 +100,16 @@ export async function POST(
         }
         case "open_dispute": {
           const order = openDisputeInContext(state, id, user.id, String(body.reason ?? ""));
+          return { order };
+        }
+        case "request_reconciliation": {
+          const order = requestReconciliationInContext(
+            state,
+            id,
+            user.id,
+            user.displayName,
+            String(body.reason ?? "")
+          );
           return { order };
         }
         case "request_return": {

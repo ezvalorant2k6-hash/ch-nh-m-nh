@@ -17,9 +17,14 @@ export async function GET() {
       orders: state.orders.filter(
         (o) =>
           !o.deletedAt &&
-          ["disputed", "return_requested", "return_approved", "return_in_transit", "refunded"].includes(
-            o.status
-          )
+          [
+            "disputed",
+            "needs_reconciliation",
+            "return_requested",
+            "return_approved",
+            "return_in_transit",
+            "refunded",
+          ].includes(o.status)
       ),
       allOrdersCount: state.orders.filter((o) => !o.deletedAt).length,
       reports: state.reports.filter((r) => !r.deletedAt),

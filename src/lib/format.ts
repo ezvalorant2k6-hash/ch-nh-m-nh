@@ -1,5 +1,5 @@
 /**
- * Các hàm định dạng tiền tệ, ngày giờ và tạo mã đơn cho Chợ Nhà Mình.
+ * Các hàm định dạng tiền tệ, ngày giờ và tạo mã đơn cho Sạp đồ Si.
  */
 
 export function formatVND(amount: number): string {
@@ -16,6 +16,21 @@ export function formatDateTimeVN(isoString: string): string {
     hour: "2-digit",
     minute: "2-digit",
   }).format(date);
+}
+
+export function formatRelativeTimeVN(isoString: string): string {
+  const date = new Date(isoString);
+  const ms = date.getTime();
+  if (Number.isNaN(ms)) return isoString;
+  const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (diffSec < 60) return "Vừa xong";
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins} phút trước`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours} giờ trước`;
+  const days = Math.floor(hours / 24);
+  if (days < 30) return `${days} ngày trước`;
+  return formatDateTimeVN(isoString);
 }
 
 export function slugifyVietnamese(input: string): string {
@@ -35,5 +50,5 @@ export function generateOrderCode(): string {
   const hh = String(now.getHours()).padStart(2, "0");
   const mm = String(now.getMinutes()).padStart(2, "0");
   const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
-  return `CNM-${hh}${mm}-${rand}`;
+  return `SDS-${hh}${mm}-${rand}`;
 }

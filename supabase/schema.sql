@@ -1,17 +1,17 @@
--- Chợ Nhà Mình — Sàn 2nd hand Hà Nội (Supabase PostgreSQL Schema)
--- Đã bật RLS trên tất cả 13 bảng, có cột deleted_at (xóa mềm) và index cho toàn bộ khóa ngoại.
--- Chạy file này trong SQL Editor của Supabase Dashboard (Project cho-nha-minh).
+-- Sạp đồ Si — Sàn 2nd hand Hà Nội (Supabase PostgreSQL Schema)
+-- Đã bật RLS trên tất cả 14 bảng, có cột deleted_at (xóa mềm) và index cho toàn bộ khóa ngoại.
+-- Chạy file này trong SQL Editor của Supabase Dashboard.
 
 create extension if not exists "pgcrypto";
 
 -- 1. Cấu hình sàn & ảnh QR tĩnh
 create table if not exists public.shop_settings (
   id text primary key default 'default',
-  shop_name text not null default 'Chợ Nhà Mình',
-  announcement text not null default 'Sàn trao đổi đồ cũ nội thành Hà Nội — rõ ràng, gần gũi, kiểm tra kỹ khi nhận.',
+  shop_name text not null default 'Sạp đồ Si',
+  announcement text not null default 'Giao dịch quanh khu · Chỉ giữ tiền khi người bán nhận đề nghị · Phí bảo vệ 0đ (Beta)',
   bank_name text not null default 'Vietcombank / Ngân hàng thụ hưởng mẫu',
   bank_account_number text not null default '0011001234567',
-  bank_account_name text not null default 'CHO NHA MINH HA NOI',
+  bank_account_name text not null default 'SAP DO SI HA NOI',
   qr_image_url text not null default '',
   updated_at timestamptz not null default now(),
   deleted_at timestamptz
@@ -78,6 +78,8 @@ create table if not exists public.listings (
   district text not null,
   negotiable boolean not null default true,
   image_url text not null default '',
+  image_urls jsonb not null default '[]'::jsonb,
+  meetup_spot text not null default '',
   status text not null default 'available' check (status in ('available', 'reserved', 'sold', 'stopped')),
   confirmed_at timestamptz not null default now(),
   urgent_fair boolean not null default false,
@@ -109,6 +111,8 @@ create table if not exists public.wanted_posts (
   description text not null,
   budget bigint not null check (budget > 0),
   district text not null,
+  image_url text not null default '',
+  meetup_spot text not null default '',
   status text not null default 'open' check (status in ('open', 'closed')),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
@@ -150,6 +154,7 @@ create table if not exists public.offers (
   withdraw_reason text,
   order_id text,
   snapshots jsonb not null default '[]'::jsonb,
+  funding_deadline_at timestamptz,
   expires_at timestamptz not null,
   history jsonb not null default '[]'::jsonb,
   created_at timestamptz not null default now(),
