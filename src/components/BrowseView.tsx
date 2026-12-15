@@ -6,23 +6,22 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Heart, ShieldCheck } from "lucide-react";
 import { useApp } from "@/components/AppContext";
 import { CategoryIcon } from "@/components/CategoryIcon";
+import { ConditionFilter } from "@/components/ConditionFilter";
 import { ListingPhoto } from "@/components/ListingPhoto";
+import { PriceRangeFilter } from "@/components/PriceRangeFilter";
 import {
   buildBrowseUrl,
   parseBrowseFilters,
-  PRICE_RANGES,
   type BrowseFilters,
-  type PriceRangeId,
 } from "@/lib/browse-filters";
 import {
   CATEGORIES,
-  CONDITIONS,
   ITEMS_PER_PAGE,
   QUICK_SEARCH_KEYWORDS,
   resolveListingImages,
 } from "@/lib/catalog";
 import { formatRelativeTimeVN, formatVND } from "@/lib/format";
-import type { Category, ItemCondition, Listing } from "@/types/secondhand";
+import type { Category, Listing } from "@/types/secondhand";
 
 export function BrowseView() {
   const router = useRouter();
@@ -45,7 +44,8 @@ export function BrowseView() {
     district: selectedDistrict,
     category: selectedCategory,
     condition: selectedCondition,
-    price: priceRangeId,
+    minPrice,
+    maxPrice,
     onlyAvailable,
     page,
   } = filters;
@@ -85,8 +85,6 @@ export function BrowseView() {
     router.replace(buildBrowseUrl(next), { scroll: false });
   }
 
-  const activeRange = PRICE_RANGES.find((r) => r.id === priceRangeId) ?? PRICE_RANGES[0];
-
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
 
@@ -95,8 +93,8 @@ export function BrowseView() {
       if (selectedCategory !== "ALL" && item.category !== selectedCategory) return false;
       if (selectedDistrict !== "ALL" && item.district !== selectedDistrict) return false;
       if (selectedCondition !== "ALL" && item.condition !== selectedCondition) return false;
-      if (activeRange.min !== null && item.price < activeRange.min) return false;
-      if (activeRange.max !== null && item.price > activeRange.max) return false;
+      if (minPrice !== null && item.price < minPrice) return false;
+      if (maxPrice !== null && item.price > maxPrice) return false;
       if (q) {
         const hay = `${item.title} ${item.description} ${item.category} ${item.district} ${item.meetupSpot} ${item.sellerName}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -118,8 +116,8 @@ export function BrowseView() {
     selectedCategory,
     selectedDistrict,
     selectedCondition,
-    activeRange.min,
-    activeRange.max,
+    minPrice,
+    maxPrice,
     query,
   ]);
 
@@ -135,7 +133,8 @@ export function BrowseView() {
     selectedCategory !== "ALL" ||
     selectedDistrict !== "ALL" ||
     selectedCondition !== "ALL" ||
-    priceRangeId !== "ALL" ||
+    minPrice !== null ||
+    maxPrice !== null ||
     !onlyAvailable;
 
   function resetFilters() {
@@ -279,44 +278,25 @@ export function BrowseView() {
       {/* Hàng lọc phụ gọn */}
       <section aria-label="Bộ lọc nhanh" className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
-          <select
-            aria-label="Lọc theo tình trạng"
+          <ConditionFilter
             value={selectedCondition}
-            onChange={(e) =>
+            onChange={(nextCondition) =>
               updateFilters({
-                condition: e.target.value as ItemCondition | "ALL",
+                condition: nextCondition,
                 page: 1,
               })
             }
-            className="h-9 rounded-lg border border-transparent bg-[#F6F4EF] px-3 text-[13px] font-medium text-[#18181B] outline-none transition focus:border-[#18181B] focus:bg-white"
-          >
-            <option value="ALL">Tình trạng: Tất cả</option>
-            {CONDITIONS.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
+          />
 
-          <select
-            aria-label="Lọc theo mức giá"
-            value={priceRangeId}
-            onChange={(e) =>
-              updateFilters({
-                price: e.target.value as PriceRangeId,
-                page: 1,
-              })
+          <PriceRangeFilter
+            minPrice={minPrice}
+            maxPrice={maxPrice}
+            onApply={({ minPrice: nextMin, maxPrice: nextMax }) =>
+              updateFilters({ minPrice: nextMin, maxPrice: nextMax, page: 1 })
             }
-            className="h-9 rounded-lg border border-transparent bg-[#F6F4EF] px-3 text-[13px] font-medium text-[#18181B] outline-none transition focus:border-[#18181B] focus:bg-white"
-          >
-            {PRICE_RANGES.map((range) => (
-              <option key={range.id} value={range.id}>
-                {range.label}
-              </option>
-            ))}
-          </select>
+          />
 
-          <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg bg-[#F6F4EF] px-3 text-[13px] font-medium text-[#18181B] select-none">
+          <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg bg-[#F6F4EF] px-3 text-[13px] font-medium leading-none text-[#18181B] select-none">
             <input
               type="checkbox"
               checked={onlyAvailable}

@@ -65,11 +65,45 @@ dialog::backdrop {
   }
 }
 
-/* Đảm bảo input trên iOS không tự phóng to khi gõ */
-input,
-textarea,
-select {
-  font-size: max(1rem, 1em);
+/* Đảm bảo input/select trên iOS mobile không tự phóng to khi gõ, giữ cỡ chữ đồng đều trên Desktop */
+@media (max-width: 767px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  textarea,
+  select {
+    font-size: max(1rem, 1em);
+  }
+}
+
+/* Hai đầu kéo thanh trượt khoảng giá xếp chồng lên nhau */
+.price-range-thumb {
+  pointer-events: none;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+}
+
+.price-range-thumb::-webkit-slider-thumb {
+  pointer-events: auto;
+  appearance: none;
+  -webkit-appearance: none;
+  height: 20px;
+  width: 20px;
+  border-radius: 9999px;
+  border: 3px solid #E85D2A;
+  background-color: #FFFFFF;
+  box-shadow: 0 1px 3px rgba(24, 24, 27, 0.22);
+  cursor: pointer;
+}
+
+.price-range-thumb::-moz-range-thumb {
+  pointer-events: auto;
+  height: 20px;
+  width: 20px;
+  border-radius: 9999px;
+  border: 3px solid #E85D2A;
+  background-color: #FFFFFF;
+  box-shadow: 0 1px 3px rgba(24, 24, 27, 0.22);
+  cursor: pointer;
 }
 
 /* Ẩn nút xóa mặc định của trình duyệt trên ô tìm kiếm để tránh trùng 2 dấu X */

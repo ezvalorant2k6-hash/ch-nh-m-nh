@@ -1,21 +1,13 @@
 import { CATEGORIES, CONDITIONS, DISTRICTS } from "@/lib/catalog";
 import type { Category, District, ItemCondition } from "@/types/secondhand";
 
-export const PRICE_RANGES = [
-  { id: "ALL", label: "Mức giá: Mọi mức", min: null, max: null },
-  { id: "UNDER_150", label: "Dưới 150.000đ", min: null, max: 150_000 },
-  { id: "150_400", label: "150.000đ – 400.000đ", min: 150_000, max: 400_000 },
-  { id: "OVER_400", label: "Trên 400.000đ", min: 400_000, max: null },
-] as const;
-
-export type PriceRangeId = (typeof PRICE_RANGES)[number]["id"];
-
 export interface BrowseFilters {
   q: string;
   district: District | "ALL";
   category: Category | "ALL";
   condition: ItemCondition | "ALL";
-  price: PriceRangeId;
+  minPrice: number | null;
+  maxPrice: number | null;
   onlyAvailable: boolean;
   page: number;
 }
@@ -25,10 +17,35 @@ export const DEFAULT_BROWSE_FILTERS: BrowseFilters = {
   district: "ALL",
   category: "ALL",
   condition: "ALL",
-  price: "ALL",
+  minPrice: null,
+  maxPrice: null,
   onlyAvailable: true,
   page: 1,
 };
+
+const LEGACY_PRICE_MAP: Record<string, { minPrice: number | null; maxPrice: number | null }> = {
+  UNDER_150: { minPrice: null, maxPrice: 150_000 },
+  "150_400": { minPrice: 150_000, maxPrice: 400_000 },
+  OVER_400: { minPrice: 400_000, maxPrice: null },
+};
+
+export function formatCompactPriceVN(amount: number): string {
+  if (amount >= 1_000_000) {
+    const millions = Math.round((amount / 1_000_000) * 10) / 10;
+    const text = Number.isInteger(millions)
+      ? String(millions)
+      : String(millions).replace(".", ",");
+    return `${text}tr`;
+  }
+  if (amount >= 1_000) {
+    const thousands = Math.round((amount / 1_000) * 10) / 10;
+    const text = Number.isInteger(thousands)
+      ? String(thousands)
+      : String(thousands).replace(".", ",");
+    return `${text}k`;
+  }
+  return `${amount}đ`;
+}
 
 export function parseDistrictParam(value: string | null | undefined): District | "ALL" {
   const normalized = typeof value === "string" ? value.trim().normalize("NFC") : "";
@@ -51,9 +68,26 @@ function parseConditionParam(value: string | null | undefined): ItemCondition | 
     : "ALL";
 }
 
-function parsePriceParam(value: string | null | undefined): PriceRangeId {
-  const trimmed = typeof value === "string" ? value.trim() : "";
-  return PRICE_RANGES.some((r) => r.id === trimmed) ? (trimmed as PriceRangeId) : "ALL";
+function parsePriceBound(value: string | null | undefined): number | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed || !/^\d+$/.test(trimmed)) return null;
+  const parsed = Number.parseInt(trimmed, 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : null;
+}
+
+function normalizePriceRange(
+  rawMin: number | null,
+  rawMax: number | null
+): { minPrice: number | null; maxPrice: number | null } {
+  let minPrice = rawMin !== null && Number.isFinite(rawMin) && rawMin > 0 ? Math.floor(rawMin) : null;
+  let maxPrice = rawMax !== null && Number.isFinite(rawMax) && rawMax >= 0 ? Math.floor(rawMax) : null;
+
+  if (minPrice !== null && maxPrice !== null && minPrice > maxPrice) {
+    [minPrice, maxPrice] = [maxPrice, minPrice];
+    if (minPrice <= 0) minPrice = null;
+  }
+  return { minPrice, maxPrice };
 }
 
 export function parseBrowseFilters(
@@ -63,7 +97,18 @@ export function parseBrowseFilters(
   const district = parseDistrictParam(params.get("district"));
   const category = parseCategoryParam(params.get("category"));
   const condition = parseConditionParam(params.get("condition"));
-  const price = parsePriceParam(params.get("price"));
+
+  const rawMin = parsePriceBound(params.get("minPrice"));
+  const rawMax = parsePriceBound(params.get("maxPrice"));
+  let priceRange = normalizePriceRange(rawMin, rawMax);
+
+  if (rawMin === null && rawMax === null) {
+    const legacy = LEGACY_PRICE_MAP[(params.get("price") ?? "").trim()];
+    if (legacy) {
+      priceRange = legacy;
+    }
+  }
+
   const availableRaw = params.get("available");
   const onlyAvailable = availableRaw !== "0" && availableRaw !== "false";
 
@@ -76,7 +121,8 @@ export function parseBrowseFilters(
     district,
     category,
     condition,
-    price,
+    minPrice: priceRange.minPrice,
+    maxPrice: priceRange.maxPrice,
     onlyAvailable,
     page,
   };
@@ -102,9 +148,15 @@ export function buildBrowseUrl(filters: Partial<BrowseFilters>): string {
   if (merged.condition !== "ALL") {
     params.set("condition", merged.condition);
   }
-  if (merged.price !== "ALL") {
-    params.set("price", merged.price);
+
+  const { minPrice, maxPrice } = normalizePriceRange(merged.minPrice, merged.maxPrice);
+  if (minPrice !== null) {
+    params.set("minPrice", String(minPrice));
   }
+  if (maxPrice !== null) {
+    params.set("maxPrice", String(maxPrice));
+  }
+
   if (!merged.onlyAvailable) {
     params.set("available", "0");
   }

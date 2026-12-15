@@ -10,7 +10,8 @@ test("parseBrowseFilters trả về mặc định khi không có query params", 
     district: "ALL",
     category: "ALL",
     condition: "ALL",
-    price: "ALL",
+    minPrice: null,
+    maxPrice: null,
     onlyAvailable: true,
     page: 1,
   });
@@ -22,7 +23,8 @@ test("parseBrowseFilters và buildBrowseUrl giữ đầy đủ bộ lọc tiến
     district: "Cầu Giấy",
     category: "Đồ gia dụng",
     condition: "Còn mới",
-    price: "UNDER_150",
+    minPrice: 100_000,
+    maxPrice: 500_000,
     onlyAvailable: false,
     page: 3,
   });
@@ -34,7 +36,8 @@ test("parseBrowseFilters và buildBrowseUrl giữ đầy đủ bộ lọc tiến
     district: "Cầu Giấy",
     category: "Đồ gia dụng",
     condition: "Còn mới",
-    price: "UNDER_150",
+    minPrice: 100_000,
+    maxPrice: 500_000,
     onlyAvailable: false,
     page: 3,
   });
@@ -47,7 +50,8 @@ test("buildBrowseUrl trả về / gọn khi mọi bộ lọc đều ở mặc đ
       district: "ALL",
       category: "ALL",
       condition: "ALL",
-      price: "ALL",
+      minPrice: null,
+      maxPrice: null,
       onlyAvailable: true,
       page: 1,
     }),
@@ -55,13 +59,14 @@ test("buildBrowseUrl trả về / gọn khi mọi bộ lọc đều ở mặc đ
   );
 });
 
-test("parseBrowseFilters bỏ qua giá trị rác an toàn", () => {
+test("parseBrowseFilters bỏ qua giá trị rác và tự hoán đổi khoảng giá ngược an toàn", () => {
   const parsed = parseBrowseFilters(
     new URLSearchParams({
       district: "Quận 1",
       category: "Không tồn tại",
       condition: "Rất cũ",
-      price: "FREE",
+      minPrice: "-10",
+      maxPrice: "abc",
       available: "1",
       page: "-5",
     })
@@ -69,10 +74,24 @@ test("parseBrowseFilters bỏ qua giá trị rác an toàn", () => {
   assert.equal(parsed.district, "ALL");
   assert.equal(parsed.category, "ALL");
   assert.equal(parsed.condition, "ALL");
-  assert.equal(parsed.price, "ALL");
+  assert.equal(parsed.minPrice, null);
+  assert.equal(parsed.maxPrice, null);
   assert.equal(parsed.onlyAvailable, true);
   assert.equal(parsed.page, 1);
   assert.equal(parseDistrictParam("Đống Đa"), "Đống Đa");
+
+  const swapped = parseBrowseFilters(
+    new URLSearchParams({
+      minPrice: "500000",
+      maxPrice: "100000",
+    })
+  );
+  assert.equal(swapped.minPrice, 100_000);
+  assert.equal(swapped.maxPrice, 500_000);
+
+  const legacy = parseBrowseFilters(new URLSearchParams({ price: "UNDER_150" }));
+  assert.equal(legacy.minPrice, null);
+  assert.equal(legacy.maxPrice, 150_000);
 });
 
 test("encodeChatThreadId và parseChatThreadId hoạt động cho listing và wanted", () => {
