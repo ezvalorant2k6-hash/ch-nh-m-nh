@@ -13,7 +13,14 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
+import { useApp } from "@/components/AppContext";
 import { resolveListingImageUrl } from "@/lib/catalog";
+import {
+  getChatThreadKey,
+  getChatThreadUrl,
+  parseChatThreadId,
+  type ActiveChatTarget,
+} from "@/lib/chat-routes";
 import { formatDateTimeVN, formatShortTimeVN, formatVND } from "@/lib/format";
 import { compressImageFile } from "@/lib/image-compress";
 import {
@@ -26,22 +33,7 @@ import {
   type ScheduleProposalPayload,
   type ScheduleResponsePayload,
 } from "@/lib/schedule-card";
-import type {
-  ChatMessage,
-  DeliveryMethod,
-  Listing,
-  Offer,
-  Order,
-  Profile,
-  ShippingPayer,
-  WantedPost,
-} from "@/types/secondhand";
-
-export interface ActiveChatTarget {
-  kind: "listing" | "wanted";
-  id: string;
-  peerId: string;
-}
+import type { DeliveryMethod, ShippingPayer } from "@/types/secondhand";
 
 const CHAT_QUICK_REPLIES = [
   "Mình có món này",
@@ -50,44 +42,23 @@ const CHAT_QUICK_REPLIES = [
 ] as const;
 
 interface ChatOffersViewProps {
-  currentUser: Profile | null;
-  listings: Listing[];
-  wantedPosts: WantedPost[];
-  messages: ChatMessage[];
-  offers: Offer[];
-  orders: Order[];
-  virtualPartners: Profile[];
-  sandboxMode: boolean;
-  peerNames?: Record<string, string>;
-  selectedTarget: ActiveChatTarget | null;
-  unreadThreadKeys?: Set<string>;
-  onSelectTarget: (target: ActiveChatTarget) => void;
-  onMarkThreadRead?: (threadKey: string) => void;
-  onRequireLogin: () => void;
-  onRefresh: () => Promise<void>;
-  onGoOrders: () => void;
-  onGoWallet: () => void;
+  threadParam: string | null;
 }
 
-export function ChatOffersView({
-  currentUser,
-  listings,
-  wantedPosts,
-  messages,
-  offers,
-  orders,
-  virtualPartners,
-  sandboxMode,
-  peerNames = {},
-  selectedTarget,
-  unreadThreadKeys,
-  onSelectTarget,
-  onMarkThreadRead,
-  onRequireLogin,
-  onRefresh,
-  onGoOrders,
-  onGoWallet,
-}: ChatOffersViewProps) {
+export function ChatOffersView({ threadParam }: ChatOffersViewProps) {
+  const { data, openAuthDialog, refreshData, unreadThreadKeys, markThreadRead } = useApp();
+  const {
+    currentUser,
+    listings,
+    wantedPosts,
+    messages,
+    offers,
+    orders,
+    virtualPartners,
+    sandboxMode,
+    peerNames = {},
+  } = data;
+
   const [text, setText] = useState("");
   const [chatFile, setChatFile] = useState<File | null>(null);
   const [chatFilePreviewUrl, setChatFilePreviewUrl] = useState<string | null>(null);
@@ -98,8 +69,6 @@ export function ChatOffersView({
   const [withdrawOfferId, setWithdrawOfferId] = useState<string | null>(null);
   const [withdrawReason, setWithdrawReason] = useState("");
 
-  // Mobile toggle giữa danh sách và khung chat
-  const [mobileShowThread, setMobileShowThread] = useState(Boolean(selectedTarget));
   const [mobileDeliveryExpanded, setMobileDeliveryExpanded] = useState(false);
 
   // State cho Thẻ chốt giao nhận
@@ -112,6 +81,12 @@ export function ChatOffersView({
 
   const chatInputRef = useRef<HTMLInputElement>(null);
   const meetupTimeInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setMobileDeliveryExpanded(false);
+    setCounterOfferId(null);
+    setWithdrawOfferId(null);
+  }, [threadParam]);
 
   useEffect(() => {
     return () => {
@@ -147,11 +122,10 @@ export function ChatOffersView({
     [peerNames, listings, wantedPosts, offers, messages]
   );
 
-  useEffect(() => {
-    if (selectedTarget) {
-      setMobileShowThread(true);
-    }
-  }, [selectedTarget]);
+  const parsedTarget = useMemo(
+    () => (threadParam ? parseChatThreadId(threadParam) : null),
+    [threadParam]
+  );
 
   const threads = useMemo(() => {
     const map = new Map<
@@ -247,23 +221,12 @@ export function ChatOffersView({
     );
   }, [messages, offers, listings, wantedPosts, currentUser, resolvePeerName]);
 
-  const validSelectedTarget =
-    selectedTarget && selectedTarget.peerId !== currentUser?.id ? selectedTarget : null;
-  const activeTarget = validSelectedTarget ?? threads[0]?.target ?? null;
-
-  useEffect(() => {
-    if (!validSelectedTarget && threads[0]) {
-      onSelectTarget(threads[0].target);
+  const activeTarget = useMemo(() => {
+    if (!parsedTarget || !currentUser || parsedTarget.peerId === currentUser.id) {
+      return null;
     }
-  }, [validSelectedTarget, threads, onSelectTarget]);
-
-  useEffect(() => {
-    if (!activeTarget || !onMarkThreadRead) return;
-    const key = `${activeTarget.kind}:${activeTarget.id}:${activeTarget.peerId}`;
-    if (unreadThreadKeys?.has(key)) {
-      onMarkThreadRead(key);
-    }
-  }, [activeTarget, unreadThreadKeys, onMarkThreadRead]);
+    return parsedTarget;
+  }, [parsedTarget, currentUser]);
 
   const activeListing =
     activeTarget?.kind === "listing"
@@ -293,6 +256,44 @@ export function ChatOffersView({
         (o.buyerId === activeTarget.peerId || o.sellerId === activeTarget.peerId)
     );
   }, [offers, activeTarget]);
+
+  const isInvalidThread = useMemo(() => {
+    if (threadParam === null || !currentUser) return false;
+    if (!parsedTarget) return true;
+    if (parsedTarget.peerId === currentUser.id) return true;
+    if (threadMessages.length > 0 || threadOffers.length > 0) return false;
+
+    if (parsedTarget.kind === "listing") {
+      if (!activeListing) return true;
+      if (activeListing.sellerId !== parsedTarget.peerId && !peerNames[parsedTarget.peerId]) {
+        return true;
+      }
+      return false;
+    }
+
+    if (!activeWanted) return true;
+    if (activeWanted.posterId !== parsedTarget.peerId && !peerNames[parsedTarget.peerId]) {
+      return true;
+    }
+    return false;
+  }, [
+    threadParam,
+    currentUser,
+    parsedTarget,
+    threadMessages.length,
+    threadOffers.length,
+    activeListing,
+    activeWanted,
+    peerNames,
+  ]);
+
+  useEffect(() => {
+    if (!activeTarget || isInvalidThread) return;
+    const key = getChatThreadKey(activeTarget);
+    if (unreadThreadKeys.has(key)) {
+      markThreadRead(key);
+    }
+  }, [activeTarget, isInvalidThread, unreadThreadKeys, markThreadRead]);
 
   // Đơn hàng đang mở gắn với cuộc hội thoại này (nếu đã chốt offer)
   const activeOrder = useMemo(() => {
@@ -335,10 +336,10 @@ export function ChatOffersView({
   async function handleSendMessage(e: React.FormEvent) {
     e.preventDefault();
     if (!currentUser) {
-      onRequireLogin();
+      openAuthDialog();
       return;
     }
-    if (!activeTarget) return;
+    if (!activeTarget || isInvalidThread) return;
     if (!text.trim() && !chatFile) {
       toast.error("Nhập tin nhắn hoặc chọn ảnh.");
       return;
@@ -361,7 +362,7 @@ export function ChatOffersView({
       }
       setText("");
       clearAttachedPhoto();
-      await onRefresh();
+      await refreshData();
     } catch {
       toast.error("Lỗi kết nối khi gửi tin.");
     } finally {
@@ -383,7 +384,7 @@ export function ChatOffersView({
     const res = await fetch("/api/messages", { method: "POST", body: form });
     if (res.ok) {
       toast.success("Đối tác ảo đã phản hồi.");
-      await onRefresh();
+      await refreshData();
     }
   }
 
@@ -401,7 +402,7 @@ export function ChatOffersView({
       const data = (await res.json()) as { error?: string; order?: unknown };
       if (!res.ok) {
         toast.error(data.error || "Không xử lý được đề nghị.");
-        await onRefresh();
+        await refreshData();
         return;
       }
       toast.success(
@@ -411,7 +412,7 @@ export function ChatOffersView({
       );
       setCounterOfferId(null);
       setWithdrawOfferId(null);
-      await onRefresh();
+      await refreshData();
     } catch {
       toast.error("Lỗi kết nối.");
     }
@@ -532,7 +533,7 @@ export function ChatOffersView({
       }
       toast.success("Đã gửi thẻ xác nhận lịch hẹn vào khung chat!");
       setMobileDeliveryExpanded(false);
-      await onRefresh();
+      await refreshData();
     } finally {
       setSavingDelivery(false);
     }
@@ -606,7 +607,7 @@ export function ChatOffersView({
         toast.success("Đã đồng ý lịch hẹn giao nhận!");
       }
 
-      await onRefresh();
+      await refreshData();
     } finally {
       setRespondingProposalId(null);
     }
@@ -641,7 +642,7 @@ export function ChatOffersView({
         </p>
         <button
           type="button"
-          onClick={onRequireLogin}
+          onClick={openAuthDialog}
           className="mt-4 rounded-lg bg-[#E85D2A] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#CF4B19]"
         >
           Đăng nhập ngay
@@ -679,13 +680,12 @@ export function ChatOffersView({
             <p className="text-xs font-medium text-[#18181B]">Thỏa thuận trực tiếp</p>
           )}
           {activeOrder ? (
-            <button
-              type="button"
-              onClick={onGoOrders}
-              className="text-xs font-semibold text-[#18181B] underline underline-offset-2 hover:text-[#E85D2A]"
+            <Link
+              href="/orders"
+              className="inline-block text-xs font-semibold text-[#18181B] underline underline-offset-2 hover:text-[#E85D2A]"
             >
               Đơn {activeOrder.orderCode} →
-            </button>
+            </Link>
           ) : null}
         </div>
         {activeListing ? (
@@ -813,12 +813,14 @@ export function ChatOffersView({
     </div>
   );
 
+  const hasThreadParam = threadParam !== null;
+
   return (
     <div className="grid min-h-[70dvh] grid-cols-1 overflow-hidden rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] lg:h-[calc(100dvh-10.5rem)] lg:grid-cols-12">
       {/* Cột trái (3 col): Danh sách hội thoại */}
       <aside
         className={`flex flex-col border-b border-[#E7E5E4] bg-[#F6F4EF] lg:col-span-3 lg:border-r lg:border-b-0 lg:overflow-y-auto ${
-          mobileShowThread && activeTarget ? "hidden lg:flex" : "flex"
+          hasThreadParam ? "hidden lg:flex" : "flex"
         }`}
       >
         <div className="flex items-center justify-between border-b border-[#E7E5E4] p-4">
@@ -844,19 +846,16 @@ export function ChatOffersView({
           <div className="divide-y divide-[#E7E5E4]">
             {threads.map((t) => {
               const isSelected =
+                !isInvalidThread &&
                 activeTarget?.kind === t.target.kind &&
                 activeTarget?.id === t.target.id &&
                 activeTarget?.peerId === t.target.peerId;
-              const isUnread = Boolean(unreadThreadKeys?.has(t.key));
+              const isUnread = unreadThreadKeys.has(t.key);
               return (
-                <button
+                <Link
                   key={t.key}
-                  type="button"
-                  onClick={() => {
-                    onSelectTarget(t.target);
-                    onMarkThreadRead?.(t.key);
-                    setMobileShowThread(true);
-                  }}
+                  href={getChatThreadUrl(t.target)}
+                  onClick={() => markThreadRead(t.key)}
                   className={`flex w-full items-start gap-3 p-3.5 text-left transition ${
                     isSelected ? "bg-[#FFFFFF]" : "hover:bg-[#FFFFFF]/60"
                   }`}
@@ -904,7 +903,7 @@ export function ChatOffersView({
                       {t.lastMessage}
                     </p>
                   </div>
-                </button>
+                </Link>
               );
             })}
           </div>
@@ -913,11 +912,39 @@ export function ChatOffersView({
 
       {/* Cột giữa (5 col): Khung chat & Offer */}
       <section
-        className={`flex h-[calc(100dvh-11.5rem)] flex-col bg-[#FFFFFF] lg:col-span-5 lg:h-full lg:border-r lg:border-[#E7E5E4] ${
-          !mobileShowThread || !activeTarget ? "hidden lg:flex" : "flex"
+        className={`flex h-[calc(100dvh-8.5rem)] flex-col bg-[#FFFFFF] lg:col-span-5 lg:h-full lg:border-r lg:border-[#E7E5E4] ${
+          !hasThreadParam ? "hidden lg:flex" : "flex"
         }`}
       >
-        {!activeTarget ? (
+        {isInvalidThread ? (
+          <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
+            <img
+              src="/brand/empty-chat.png"
+              alt=""
+              width={200}
+              height={120}
+              className="mb-3 h-28 w-auto object-contain"
+            />
+            <h2 className="text-base font-bold text-[#18181B]">Không tìm thấy hội thoại này</h2>
+            <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-[#71717A]">
+              Hội thoại có thể không tồn tại, đã bị gỡ hoặc đường dẫn không hợp lệ.
+            </p>
+            <div className="mt-4 flex flex-wrap justify-center gap-2.5">
+              <Link
+                href="/chat"
+                className="rounded-lg bg-[#E85D2A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#CF4B19]"
+              >
+                Danh sách tin nhắn
+              </Link>
+              <Link
+                href="/"
+                className="rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-4 py-2 text-xs font-semibold text-[#18181B] hover:bg-[#F6F4EF]"
+              >
+                Quay lại chợ
+              </Link>
+            </div>
+          </div>
+        ) : !activeTarget ? (
           <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
             <img
               src="/brand/empty-chat.png"
@@ -934,14 +961,13 @@ export function ChatOffersView({
           <>
             <header className="flex shrink-0 items-center justify-between gap-2 border-b border-[#E7E5E4] px-4 py-3">
               <div className="flex min-w-0 items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setMobileShowThread(false)}
+                <Link
+                  href="/chat"
                   aria-label="Quay lại danh sách hội thoại"
                   className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#E7E5E4] text-[#18181B] lg:hidden"
                 >
                   <ArrowLeft className="h-4 w-4" />
-                </button>
+                </Link>
                 <div className="min-w-0">
                   <h2 className="truncate text-sm font-semibold text-[#18181B]">
                     {activePeerName}
@@ -1059,24 +1085,22 @@ export function ChatOffersView({
                           Ví cần nạp đủ tiền trước{" "}
                           <strong>{formatDateTimeVN(off.fundingDeadlineAt)}</strong> để giữ đề nghị.
                         </span>
-                        <button
-                          type="button"
-                          onClick={onGoWallet}
+                        <Link
+                          href="/wallet"
                           className="font-semibold text-[#E85D2A] underline underline-offset-2"
                         >
                           Nạp ví →
-                        </button>
+                        </Link>
                       </div>
                     ) : null}
 
                     {off.status === "accepted" && off.orderId ? (
-                      <button
-                        type="button"
-                        onClick={onGoOrders}
-                        className="font-semibold text-[#E85D2A] hover:underline"
+                      <Link
+                        href="/orders"
+                        className="inline-block font-semibold text-[#E85D2A] hover:underline"
                       >
                         Xem đơn hàng đã chốt →
-                      </button>
+                      </Link>
                     ) : null}
 
                     {(off.status === "pending" || off.status === "countered") && (
@@ -1440,7 +1464,7 @@ export function ChatOffersView({
 
       {/* Cột phải (4 col): Thẻ chốt giao nhận ghim cố định trên Desktop */}
       <aside className="hidden bg-[#F6F4EF] p-5 lg:col-span-4 lg:flex lg:flex-col lg:overflow-y-auto">
-        {activeTarget ? (
+        {activeTarget && !isInvalidThread ? (
           deliveryCardBody
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center text-center text-xs text-[#71717A]">

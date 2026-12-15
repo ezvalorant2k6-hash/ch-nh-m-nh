@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "node --import ./tests/loader.mjs --test tests/domain.test.mts"
+    "test": "node --import ./tests/loader.mjs --test tests/domain.test.mts tests/routing.test.mts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.49.1",

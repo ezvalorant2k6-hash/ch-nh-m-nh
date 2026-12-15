@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import {
   CheckCircle2,
@@ -11,28 +12,22 @@ import {
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
+import { useApp } from "@/components/AppContext";
+import { NativeDialog } from "@/components/NativeDialog";
+import { parseDistrictParam } from "@/lib/browse-filters";
 import { DISTRICTS } from "@/lib/catalog";
+import { getChatThreadUrl } from "@/lib/chat-routes";
 import { formatRelativeTimeVN, formatVND } from "@/lib/format";
 import { compressImageFile } from "@/lib/image-compress";
-import { NativeDialog } from "@/components/NativeDialog";
-import type { District, Profile, WantedPost } from "@/types/secondhand";
+import type { District, WantedPost } from "@/types/secondhand";
 
-interface WantedViewProps {
-  posts: WantedPost[];
-  currentUser: Profile | null;
-  onRequireLogin: () => void;
-  onRefresh: () => Promise<void>;
-  onStartChatWanted: (post: WantedPost) => void;
-}
-
-export function WantedView({
-  posts,
-  currentUser,
-  onRequireLogin,
-  onRefresh,
-  onStartChatWanted,
-}: WantedViewProps) {
-  const [filterDistrict, setFilterDistrict] = useState<District | "ALL">("ALL");
+export function WantedView() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const { data, openAuthDialog, refreshData } = useApp();
+  const posts = data.wantedPosts;
+  const currentUser = data.currentUser;
+  const filterDistrict = parseDistrictParam(searchParams.get("district"));
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingPost, setEditingPost] = useState<WantedPost | null>(null);
@@ -53,7 +48,7 @@ export function WantedView({
 
   function openCreate() {
     if (!currentUser) {
-      onRequireLogin();
+      openAuthDialog();
       return;
     }
     setEditingPost(null);
@@ -117,7 +112,7 @@ export function WantedView({
       }
       toast.success(editingPost ? "Đã cập nhật tin cần mua." : "Đã đăng lên Bảng Cần mua.");
       setDialogOpen(false);
-      await onRefresh();
+      await refreshData();
     } catch {
       toast.error("Lỗi kết nối.");
     } finally {
@@ -137,7 +132,7 @@ export function WantedView({
       return;
     }
     toast.success(nextStatus === "closed" ? "Đã đánh dấu đã tìm thấy." : "Đã mở lại tin cần mua.");
-    await onRefresh();
+    await refreshData();
   }
 
   async function deletePost(post: WantedPost) {
@@ -147,7 +142,14 @@ export function WantedView({
       return;
     }
     toast.success("Đã xóa tin cần mua.");
-    await onRefresh();
+    await refreshData();
+  }
+
+  function handleDistrictFilter(nextDistrict: District | "ALL") {
+    router.replace(
+      nextDistrict === "ALL" ? "/wanted" : `/wanted?district=${encodeURIComponent(nextDistrict)}`,
+      { scroll: false }
+    );
   }
 
   return (
@@ -181,7 +183,7 @@ export function WantedView({
         <div className="no-scrollbar flex items-center gap-2 overflow-x-auto">
           <button
             type="button"
-            onClick={() => setFilterDistrict("ALL")}
+            onClick={() => handleDistrictFilter("ALL")}
             className={`shrink-0 rounded-md px-3 py-1 text-xs font-medium transition ${
               filterDistrict === "ALL"
                 ? "bg-[#18181B] text-white"
@@ -194,7 +196,7 @@ export function WantedView({
             <button
               key={d}
               type="button"
-              onClick={() => setFilterDistrict(d)}
+              onClick={() => handleDistrictFilter(d)}
               className={`shrink-0 rounded-md px-3 py-1 text-xs font-medium transition ${
                 filterDistrict === d
                   ? "bg-[#18181B] text-white"
@@ -326,10 +328,16 @@ export function WantedView({
                         type="button"
                         onClick={() => {
                           if (!currentUser) {
-                            onRequireLogin();
+                            openAuthDialog();
                             return;
                           }
-                          onStartChatWanted(post);
+                          router.push(
+                            getChatThreadUrl({
+                              kind: "wanted",
+                              id: post.id,
+                              peerId: post.posterId,
+                            })
+                          );
                         }}
                         className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#18181B] px-3 py-2 text-xs font-semibold text-white transition hover:opacity-90 sm:w-auto"
                       >

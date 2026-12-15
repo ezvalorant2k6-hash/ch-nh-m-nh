@@ -1,8 +1,19 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Heart, ShieldCheck } from "lucide-react";
+import { useApp } from "@/components/AppContext";
+import { CategoryIcon } from "@/components/CategoryIcon";
+import { ListingPhoto } from "@/components/ListingPhoto";
+import {
+  buildBrowseUrl,
+  parseBrowseFilters,
+  PRICE_RANGES,
+  type BrowseFilters,
+  type PriceRangeId,
+} from "@/lib/browse-filters";
 import {
   CATEGORIES,
   CONDITIONS,
@@ -11,47 +22,33 @@ import {
   resolveListingImages,
 } from "@/lib/catalog";
 import { formatRelativeTimeVN, formatVND } from "@/lib/format";
-import { CategoryIcon } from "@/components/CategoryIcon";
-import { ListingPhoto } from "@/components/ListingPhoto";
-import type { Category, District, ItemCondition, Listing, Profile } from "@/types/secondhand";
+import type { Category, ItemCondition, Listing } from "@/types/secondhand";
 
-interface BrowseViewProps {
-  listings: Listing[];
-  savedIds: string[];
-  currentUser: Profile | null;
-  query: string;
-  selectedDistrict: District | "ALL";
-  onQueryChange: (next: string) => void;
-  onDistrictChange: (next: District | "ALL") => void;
-  onToggleSave: (listingId: string) => Promise<void>;
-  onGoWanted: () => void;
-  onOpenCreateListing: () => void;
-}
+export function BrowseView() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const {
+    data,
+    toggleSave,
+    openCreateListing,
+    draftSearchQuery,
+    setDraftSearchQuery,
+  } = useApp();
 
-const PRICE_RANGES = [
-  { id: "ALL", label: "Mức giá: Mọi mức", min: null, max: null },
-  { id: "UNDER_150", label: "Dưới 150.000đ", min: null, max: 150_000 },
-  { id: "150_400", label: "150.000đ – 400.000đ", min: 150_000, max: 400_000 },
-  { id: "OVER_400", label: "Trên 400.000đ", min: 400_000, max: null },
-] as const;
+  const listings = data.listings;
+  const savedIds = data.savedListingIds;
+  const currentUser = data.currentUser;
 
-export function BrowseView({
-  listings,
-  savedIds,
-  currentUser,
-  query,
-  selectedDistrict,
-  onQueryChange,
-  onDistrictChange,
-  onToggleSave,
-  onGoWanted,
-  onOpenCreateListing,
-}: BrowseViewProps) {
-  const [selectedCategory, setSelectedCategory] = useState<Category | "ALL">("ALL");
-  const [selectedCondition, setSelectedCondition] = useState<ItemCondition | "ALL">("ALL");
-  const [priceRangeId, setPriceRangeId] = useState<(typeof PRICE_RANGES)[number]["id"]>("ALL");
-  const [onlyAvailable, setOnlyAvailable] = useState(true);
-  const [page, setPage] = useState(1);
+  const filters = parseBrowseFilters(searchParams);
+  const query = draftSearchQuery ?? filters.q;
+  const {
+    district: selectedDistrict,
+    category: selectedCategory,
+    condition: selectedCondition,
+    price: priceRangeId,
+    onlyAvailable,
+    page,
+  } = filters;
 
   const catScrollerRef = useRef<HTMLDivElement>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
@@ -74,6 +71,18 @@ export function BrowseView({
     const el = catScrollerRef.current;
     if (!el) return;
     el.scrollBy({ left: direction * 280, behavior: "smooth" });
+  }
+
+  function updateFilters(patch: Partial<BrowseFilters>) {
+    const next: BrowseFilters = {
+      ...filters,
+      q: query,
+      ...patch,
+    };
+    if (patch.q !== undefined) {
+      setDraftSearchQuery(null);
+    }
+    router.replace(buildBrowseUrl(next), { scroll: false });
   }
 
   const activeRange = PRICE_RANGES.find((r) => r.id === priceRangeId) ?? PRICE_RANGES[0];
@@ -130,13 +139,8 @@ export function BrowseView({
     !onlyAvailable;
 
   function resetFilters() {
-    onQueryChange("");
-    onDistrictChange("ALL");
-    setSelectedCategory("ALL");
-    setSelectedCondition("ALL");
-    setPriceRangeId("ALL");
-    setOnlyAvailable(true);
-    setPage(1);
+    setDraftSearchQuery(null);
+    router.replace("/", { scroll: false });
   }
 
   return (
@@ -150,10 +154,7 @@ export function BrowseView({
             <button
               key={kw}
               type="button"
-              onClick={() => {
-                onQueryChange(isActive ? "" : kw);
-                setPage(1);
-              }}
+              onClick={() => updateFilters({ q: isActive ? "" : kw, page: 1 })}
               className={`shrink-0 rounded-md px-2.5 py-1 text-xs font-medium transition-colors duration-150 ${
                 isActive
                   ? "bg-[#18181B] text-white"
@@ -175,22 +176,20 @@ export function BrowseView({
           </span>
           <span className="hidden sm:inline">
             Giao dịch quanh khu · Chỉ giữ tiền khi người bán nhận đề nghị · Phí bảo vệ 0đ (Beta) ·{" "}
-            <button
-              type="button"
-              onClick={onGoWanted}
+            <Link
+              href="/wanted"
               className="font-semibold text-[#18181B] underline decoration-[#E85D2A] decoration-2 underline-offset-4 hover:text-[#E85D2A]"
             >
               Xem Bảng Cần mua →
-            </button>
+            </Link>
           </span>
         </div>
-        <button
-          type="button"
-          onClick={onGoWanted}
+        <Link
+          href="/wanted"
           className="shrink-0 font-semibold text-[#E85D2A] sm:hidden"
         >
           Cần mua →
-        </button>
+        </Link>
         <span className="hidden shrink-0 text-xs text-[#71717A] sm:inline">
           Hà Nội · 6 quận nội thành
         </span>
@@ -216,10 +215,7 @@ export function BrowseView({
         >
           <button
             type="button"
-            onClick={() => {
-              setSelectedCategory("ALL");
-              setPage(1);
-            }}
+            onClick={() => updateFilters({ category: "ALL", page: 1 })}
             className={`inline-flex shrink-0 items-center gap-2 border-b-2 pb-2 text-[13px] font-medium transition-colors duration-150 ${
               selectedCategory === "ALL"
                 ? "border-[#E85D2A] font-semibold text-[#E85D2A]"
@@ -236,10 +232,7 @@ export function BrowseView({
               <button
                 key={cat}
                 type="button"
-                onClick={() => {
-                  setSelectedCategory(cat);
-                  setPage(1);
-                }}
+                onClick={() => updateFilters({ category: cat as Category, page: 1 })}
                 className={`inline-flex shrink-0 items-center gap-2 border-b-2 pb-2 text-[13px] font-medium whitespace-nowrap transition-colors duration-150 ${
                   active
                     ? "border-[#E85D2A] font-semibold text-[#E85D2A]"
@@ -271,10 +264,12 @@ export function BrowseView({
           <select
             aria-label="Lọc theo tình trạng"
             value={selectedCondition}
-            onChange={(e) => {
-              setSelectedCondition(e.target.value as ItemCondition | "ALL");
-              setPage(1);
-            }}
+            onChange={(e) =>
+              updateFilters({
+                condition: e.target.value as ItemCondition | "ALL",
+                page: 1,
+              })
+            }
             className="h-9 rounded-lg border border-transparent bg-[#F6F4EF] px-3 text-[13px] font-medium text-[#18181B] outline-none transition focus:border-[#18181B] focus:bg-white"
           >
             <option value="ALL">Tình trạng: Tất cả</option>
@@ -288,10 +283,12 @@ export function BrowseView({
           <select
             aria-label="Lọc theo mức giá"
             value={priceRangeId}
-            onChange={(e) => {
-              setPriceRangeId(e.target.value as (typeof PRICE_RANGES)[number]["id"]);
-              setPage(1);
-            }}
+            onChange={(e) =>
+              updateFilters({
+                price: e.target.value as PriceRangeId,
+                page: 1,
+              })
+            }
             className="h-9 rounded-lg border border-transparent bg-[#F6F4EF] px-3 text-[13px] font-medium text-[#18181B] outline-none transition focus:border-[#18181B] focus:bg-white"
           >
             {PRICE_RANGES.map((range) => (
@@ -305,10 +302,12 @@ export function BrowseView({
             <input
               type="checkbox"
               checked={onlyAvailable}
-              onChange={(e) => {
-                setOnlyAvailable(e.target.checked);
-                setPage(1);
-              }}
+              onChange={(e) =>
+                updateFilters({
+                  onlyAvailable: e.target.checked,
+                  page: 1,
+                })
+              }
               className="h-4 w-4 rounded border border-[#A1A1AA] accent-[#E85D2A]"
             />
             <span>Chỉ hiện món còn bán</span>
@@ -363,7 +362,7 @@ export function BrowseView({
             ) : null}
             <button
               type="button"
-              onClick={onOpenCreateListing}
+              onClick={() => openCreateListing()}
               className="rounded-lg bg-[#E85D2A] px-4 py-2 text-sm font-semibold text-white hover:bg-[#CF4B19]"
             >
               + Đăng món ngay
@@ -414,7 +413,7 @@ export function BrowseView({
 
                   <button
                     type="button"
-                    onClick={() => onToggleSave(item.id)}
+                    onClick={() => toggleSave(item.id)}
                     aria-label={isSaved ? `Bỏ lưu ${item.title}` : `Lưu ${item.title}`}
                     className="absolute top-2.5 right-2.5 inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#FFFFFF]/95 text-[#18181B] transition-colors duration-150 hover:bg-[#F6F4EF]"
                   >
@@ -459,7 +458,7 @@ export function BrowseView({
           <button
             type="button"
             disabled={safePage <= 1}
-            onClick={() => setPage((p) => Math.max(1, p - 1))}
+            onClick={() => updateFilters({ page: Math.max(1, safePage - 1) })}
             className="inline-flex items-center gap-1 rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-3 py-1.5 text-xs font-semibold text-[#18181B] hover:bg-[#F6F4EF] disabled:opacity-40"
           >
             <ChevronLeft className="h-4 w-4" />
@@ -471,7 +470,7 @@ export function BrowseView({
           <button
             type="button"
             disabled={safePage >= totalPages}
-            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+            onClick={() => updateFilters({ page: Math.min(totalPages, safePage + 1) })}
             className="inline-flex items-center gap-1 rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-3 py-1.5 text-xs font-semibold text-[#18181B] hover:bg-[#F6F4EF] disabled:opacity-40"
           >
             Sau

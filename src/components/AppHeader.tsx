@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Bookmark,
   ChevronDown,
@@ -17,56 +18,69 @@ import {
   Wallet as WalletIcon,
   X,
 } from "lucide-react";
+import { useApp } from "@/components/AppContext";
+import { buildBrowseUrl, parseBrowseFilters } from "@/lib/browse-filters";
 import { DISTRICTS } from "@/lib/catalog";
 import { formatVND } from "@/lib/format";
-import type { AccountSubSection } from "@/components/ProfileListsView";
-import type { District, Profile, Wallet } from "@/types/secondhand";
+import type { District } from "@/types/secondhand";
 
-export type AppNavRoute =
-  | "browse"
-  | "wanted"
-  | "chat"
-  | "orders"
-  | "wallet"
-  | "account";
+export function AppHeader() {
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  const {
+    data,
+    pendingOrdersCount,
+    unreadThreadKeys,
+    draftSearchQuery,
+    setDraftSearchQuery,
+    openCreateListing,
+    openAuthDialog,
+    logout,
+  } = useApp();
 
-interface AppHeaderProps {
-  shopName: string;
-  activeRoute: AppNavRoute;
-  currentUser: Profile | null;
-  wallet: Wallet | null;
-  isAdmin: boolean;
-  searchQuery: string;
-  selectedDistrict: District | "ALL";
-  pendingOrdersCount: number;
-  unreadChatCount?: number;
-  onSearchChange: (value: string) => void;
-  onDistrictChange: (value: District | "ALL") => void;
-  onNavigate: (route: AppNavRoute, accountSub?: AccountSubSection) => void;
-  onOpenCreateListing: () => void;
-  onOpenAuth: () => void;
-  onLogout: () => void;
-}
-
-export function AppHeader({
-  shopName,
-  activeRoute,
-  currentUser,
-  wallet,
-  isAdmin,
-  searchQuery,
-  selectedDistrict,
-  pendingOrdersCount,
-  unreadChatCount = 0,
-  onSearchChange,
-  onDistrictChange,
-  onNavigate,
-  onOpenCreateListing,
-  onOpenAuth,
-  onLogout,
-}: AppHeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [nonHomeQuery, setNonHomeQuery] = useState("");
   const menuRef = useRef<HTMLDivElement>(null);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pathnameRef = useRef(pathname);
+  pathnameRef.current = pathname;
+
+  const isHome = pathname === "/";
+  const isWanted = pathname === "/wanted" || pathname.startsWith("/wanted/");
+  const isChat = pathname === "/chat" || pathname.startsWith("/chat/");
+  const isOrders = pathname === "/orders" || pathname.startsWith("/orders/");
+
+  const currentFilters = parseBrowseFilters(searchParams);
+  const selectedDistrict: District | "ALL" = isHome ? currentFilters.district : "ALL";
+  const displayedQuery = isHome ? (draftSearchQuery ?? currentFilters.q) : nonHomeQuery;
+
+  const clearDebounce = useCallback(() => {
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    clearDebounce();
+    setMenuOpen(false);
+    if (pathname !== "/") {
+      setNonHomeQuery("");
+    }
+  }, [pathname, clearDebounce]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      clearDebounce();
+      setDraftSearchQuery(null);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => {
+      window.removeEventListener("popstate", onPopState);
+      clearDebounce();
+    };
+  }, [clearDebounce, setDraftSearchQuery]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -86,14 +100,81 @@ export function AppHeader({
     };
   }, [menuOpen]);
 
+  function handleDistrictChange(nextDistrict: District | "ALL") {
+    clearDebounce();
+    if (isHome) {
+      const nextUrl = buildBrowseUrl({
+        ...currentFilters,
+        q: draftSearchQuery ?? currentFilters.q,
+        district: nextDistrict,
+        page: 1,
+      });
+      router.replace(nextUrl, { scroll: false });
+      return;
+    }
+    router.push(
+      buildBrowseUrl({
+        district: nextDistrict,
+        q: nonHomeQuery.trim(),
+      })
+    );
+  }
+
+  function handleSearchChange(val: string) {
+    if (!isHome) {
+      setNonHomeQuery(val);
+      return;
+    }
+    setDraftSearchQuery(val);
+    clearDebounce();
+    debounceTimerRef.current = setTimeout(() => {
+      if (pathnameRef.current !== "/") return;
+      const nextUrl = buildBrowseUrl({
+        ...currentFilters,
+        q: val,
+        page: 1,
+      });
+      router.replace(nextUrl, { scroll: false });
+    }, 150);
+  }
+
+  function handleSearchSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    clearDebounce();
+    if (isHome) {
+      const q = (draftSearchQuery ?? currentFilters.q).trim();
+      setDraftSearchQuery(null);
+      router.replace(buildBrowseUrl({ ...currentFilters, q, page: 1 }), { scroll: false });
+      return;
+    }
+    router.push(buildBrowseUrl({ q: nonHomeQuery.trim() }));
+  }
+
+  function handleClearSearch() {
+    clearDebounce();
+    if (isHome) {
+      setDraftSearchQuery(null);
+      router.replace(buildBrowseUrl({ ...currentFilters, q: "", page: 1 }), { scroll: false });
+      return;
+    }
+    setNonHomeQuery("");
+  }
+
+  const unreadChatCount = unreadThreadKeys.size;
+  const { currentUser, wallet, isAdmin, settings } = data;
+
   return (
     <header className="sticky top-0 z-30 border-b border-[#E7E5E4] bg-[#FFFFFF]">
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2.5 px-4 py-2.5 md:h-16 md:flex-nowrap md:gap-4 md:px-6 md:py-0">
         {/* Trái: Logo + Sạp đồ Si + Bộ chọn quận (trên cả Mobile Hàng 1 & Desktop) */}
         <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:flex-none sm:gap-3.5">
-          <button
-            type="button"
-            onClick={() => onNavigate("browse")}
+          <Link
+            href="/"
+            onClick={() => {
+              clearDebounce();
+              setDraftSearchQuery(null);
+            }}
+            aria-current={isHome ? "page" : undefined}
             className="flex shrink-0 items-center gap-1.5 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#18181B] sm:gap-2"
           >
             <img
@@ -104,9 +185,9 @@ export function AppHeader({
               className="h-6 w-6 shrink-0 object-contain sm:h-7 sm:w-7"
             />
             <span className="font-brand text-[16px] font-bold tracking-[-0.4px] text-[#18181B] sm:text-[20px]">
-              {shopName || "Sạp đồ Si"}
+              {settings.shopName || "Sạp đồ Si"}
             </span>
-          </button>
+          </Link>
 
           <div className="relative flex min-w-0 items-center sm:hidden">
             <MapPin
@@ -116,7 +197,7 @@ export function AppHeader({
             <select
               aria-label="Chọn khu vực giao dịch"
               value={selectedDistrict}
-              onChange={(e) => onDistrictChange(e.target.value as District | "ALL")}
+              onChange={(e) => handleDistrictChange(e.target.value as District | "ALL")}
               className="h-8 w-full max-w-[162px] cursor-pointer truncate whitespace-nowrap rounded-lg border border-transparent bg-[#F6F4EF] pr-1 pl-6 text-xs font-medium text-[#18181B] outline-none focus:border-[#18181B]"
             >
               <option value="ALL">Tất cả khu vực</option>
@@ -136,7 +217,7 @@ export function AppHeader({
             <select
               aria-label="Chọn khu vực giao dịch"
               value={selectedDistrict}
-              onChange={(e) => onDistrictChange(e.target.value as District | "ALL")}
+              onChange={(e) => handleDistrictChange(e.target.value as District | "ALL")}
               className="h-9 cursor-pointer rounded-lg border border-transparent bg-[#F6F4EF] pr-7 pl-7 text-[13px] font-medium text-[#18181B] outline-none transition hover:border-[#E7E5E4] focus:border-[#18181B] focus:bg-white"
             >
               <option value="ALL">Tất cả khu vực</option>
@@ -151,7 +232,7 @@ export function AppHeader({
 
         {/* Giữa: Ô tìm kiếm chính full-width trên Mobile (Hàng 2) */}
         <search className="order-3 flex w-full items-center md:order-2 md:max-w-md lg:max-w-lg">
-          <div className="relative w-full">
+          <form onSubmit={handleSearchSubmit} className="relative w-full">
             <Search
               aria-hidden="true"
               className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#71717A]"
@@ -159,44 +240,44 @@ export function AppHeader({
             <input
               aria-label="Tìm kiếm đồ cũ quanh bạn"
               type="search"
-              value={searchQuery}
-              onChange={(e) => onSearchChange(e.target.value)}
+              value={displayedQuery}
+              onChange={(e) => handleSearchChange(e.target.value)}
               placeholder="Tìm đèn bàn, nồi cơm, kệ sách..."
               className="h-10 w-full rounded-lg border border-transparent bg-[#F6F4EF] pr-8 pl-9 text-sm text-[#18181B] placeholder:text-[#71717A] outline-none transition focus:border-[#18181B] focus:bg-[#FFFFFF]"
             />
-            {searchQuery ? (
+            {displayedQuery ? (
               <button
                 type="button"
-                onClick={() => onSearchChange("")}
+                onClick={handleClearSearch}
                 aria-label="Xóa từ khóa tìm kiếm"
                 className="absolute top-1/2 right-2 -translate-y-1/2 rounded-md p-1 text-[#71717A] hover:bg-[#E7E5E4]/60 hover:text-[#18181B]"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
             ) : null}
-          </div>
+          </form>
         </search>
 
         {/* Phải: Điều hướng chính + Nút Đăng món + Tài khoản */}
         <div className="order-2 flex shrink-0 items-center gap-2 md:order-3 md:gap-4">
           <nav aria-label="Điều hướng chính" className="hidden items-center gap-4 lg:flex">
-            <button
-              type="button"
-              onClick={() => onNavigate("wanted")}
+            <Link
+              href="/wanted"
+              aria-current={isWanted ? "page" : undefined}
               className={`border-b-2 py-1 text-[13px] font-medium transition-colors duration-150 ${
-                activeRoute === "wanted"
-                  ? "border-[#E85D2A] text-[#18181B] font-semibold"
+                isWanted
+                  ? "border-[#E85D2A] font-semibold text-[#18181B]"
                   : "border-transparent text-[#18181B] hover:text-[#E85D2A]"
               }`}
             >
               Cần mua
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate("chat")}
+            </Link>
+            <Link
+              href="/chat"
+              aria-current={isChat ? "page" : undefined}
               className={`inline-flex items-center gap-1.5 border-b-2 py-1 text-[13px] font-medium transition-colors duration-150 ${
-                activeRoute === "chat"
-                  ? "border-[#E85D2A] text-[#18181B] font-semibold"
+                isChat
+                  ? "border-[#E85D2A] font-semibold text-[#18181B]"
                   : "border-transparent text-[#18181B] hover:text-[#E85D2A]"
               }`}
             >
@@ -206,13 +287,13 @@ export function AppHeader({
                   {unreadChatCount}
                 </span>
               ) : null}
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate("orders")}
+            </Link>
+            <Link
+              href="/orders"
+              aria-current={isOrders ? "page" : undefined}
               className={`inline-flex items-center gap-1.5 border-b-2 py-1 text-[13px] font-medium transition-colors duration-150 ${
-                activeRoute === "orders"
-                  ? "border-[#E85D2A] text-[#18181B] font-semibold"
+                isOrders
+                  ? "border-[#E85D2A] font-semibold text-[#18181B]"
                   : "border-transparent text-[#18181B] hover:text-[#E85D2A]"
               }`}
             >
@@ -222,12 +303,12 @@ export function AppHeader({
                   {pendingOrdersCount}
                 </span>
               ) : null}
-            </button>
+            </Link>
           </nav>
 
           <button
             type="button"
-            onClick={onOpenCreateListing}
+            onClick={() => openCreateListing()}
             className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#E85D2A] px-3.5 py-2 text-[14px] font-semibold text-white transition-colors duration-150 hover:bg-[#CF4B19] sm:inline-flex"
           >
             <Plus className="h-4 w-4" strokeWidth={2} />
@@ -254,12 +335,9 @@ export function AppHeader({
 
               {menuOpen ? (
                 <div className="absolute right-0 mt-2 w-64 rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] p-1.5 shadow-sm">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onNavigate("wallet");
-                      setMenuOpen(false);
-                    }}
+                  <Link
+                    href="/wallet"
+                    onClick={() => setMenuOpen(false)}
                     className="flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-xs font-semibold text-[#18181B] hover:bg-[#F6F4EF]"
                   >
                     <span className="inline-flex items-center gap-2">
@@ -268,14 +346,11 @@ export function AppHeader({
                     <span className="font-price font-bold text-[#18181B]">
                       {formatVND(wallet?.available ?? 0)}
                     </span>
-                  </button>
+                  </Link>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onNavigate("orders");
-                      setMenuOpen(false);
-                    }}
+                  <Link
+                    href="/orders"
+                    onClick={() => setMenuOpen(false)}
                     className="flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-xs font-semibold text-[#18181B] hover:bg-[#F6F4EF] lg:hidden"
                   >
                     <span className="inline-flex items-center gap-2">
@@ -286,51 +361,39 @@ export function AppHeader({
                         {pendingOrdersCount}
                       </span>
                     ) : null}
-                  </button>
+                  </Link>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onNavigate("account", "profile");
-                      setMenuOpen(false);
-                    }}
+                  <Link
+                    href="/profile"
+                    onClick={() => setMenuOpen(false)}
                     className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-xs font-semibold text-[#18181B] hover:bg-[#F6F4EF]"
                   >
                     <User className="h-4 w-4 text-[#71717A]" /> Hồ sơ cá nhân
-                  </button>
+                  </Link>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onNavigate("account", "my-listings");
-                      setMenuOpen(false);
-                    }}
+                  <Link
+                    href="/profile?section=my-listings"
+                    onClick={() => setMenuOpen(false)}
                     className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-xs font-semibold text-[#18181B] hover:bg-[#F6F4EF]"
                   >
                     <Store className="h-4 w-4 text-[#71717A]" /> Món đã đăng
-                  </button>
+                  </Link>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onNavigate("account", "saved");
-                      setMenuOpen(false);
-                    }}
+                  <Link
+                    href="/profile?section=saved"
+                    onClick={() => setMenuOpen(false)}
                     className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-xs font-semibold text-[#18181B] hover:bg-[#F6F4EF]"
                   >
                     <Bookmark className="h-4 w-4 text-[#71717A]" /> Đã lưu
-                  </button>
+                  </Link>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onNavigate("account", "history");
-                      setMenuOpen(false);
-                    }}
+                  <Link
+                    href="/profile?section=history"
+                    onClick={() => setMenuOpen(false)}
                     className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-xs font-semibold text-[#18181B] hover:bg-[#F6F4EF]"
                   >
                     <History className="h-4 w-4 text-[#71717A]" /> Lịch sử mua / bán
-                  </button>
+                  </Link>
 
                   {isAdmin ? (
                     <Link
@@ -348,7 +411,7 @@ export function AppHeader({
                     type="button"
                     onClick={() => {
                       setMenuOpen(false);
-                      onLogout();
+                      void logout();
                     }}
                     className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-xs font-semibold text-[#BA1A1A] hover:bg-[#FFEDE8]"
                   >
@@ -360,7 +423,7 @@ export function AppHeader({
           ) : (
             <button
               type="button"
-              onClick={onOpenAuth}
+              onClick={openAuthDialog}
               className="rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-3 py-2 text-xs font-semibold text-[#18181B] transition hover:bg-[#F6F4EF]"
             >
               Đăng nhập

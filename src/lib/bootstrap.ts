@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
 import { resolveCurrentProfile } from "@/lib/api-helpers";
 import { isSandboxModeEnabled } from "@/lib/catalog";
@@ -254,10 +255,12 @@ export async function buildBootstrapPayload(): Promise<BootstrapPayload> {
   };
 }
 
+export const getCachedBootstrapPayload = cache(buildBootstrapPayload);
+
 export async function findListingDetailForBootstrap(
   listingId: string
 ): Promise<{ payload: BootstrapPayload; listing: Listing | null }> {
-  const payload = await buildBootstrapPayload();
+  const payload = await getCachedBootstrapPayload();
   const listing = payload.listings.find((l) => l.id === listingId) ?? null;
   return { payload, listing };
 }

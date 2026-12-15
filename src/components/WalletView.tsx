@@ -3,37 +3,13 @@
 import { useState } from "react";
 import { ImagePlus, QrCode, ShieldCheck, Sparkles, Wallet as WalletIcon } from "lucide-react";
 import { toast } from "sonner";
+import { useApp } from "@/components/AppContext";
 import { formatDateTimeVN, formatVND } from "@/lib/format";
 import { compressImageFile } from "@/lib/image-compress";
-import type {
-  LedgerEntry,
-  Profile,
-  ShopSettings,
-  Wallet,
-  WalletTopup,
-} from "@/types/secondhand";
 
-interface WalletViewProps {
-  currentUser: Profile | null;
-  wallet: Wallet | null;
-  settings: ShopSettings;
-  topups: WalletTopup[];
-  ledger: LedgerEntry[];
-  sandboxMode: boolean;
-  onRequireLogin: () => void;
-  onRefresh: () => Promise<void>;
-}
-
-export function WalletView({
-  currentUser,
-  wallet,
-  settings,
-  topups,
-  ledger,
-  sandboxMode,
-  onRequireLogin,
-  onRefresh,
-}: WalletViewProps) {
+export function WalletView() {
+  const { data, openAuthDialog, refreshData } = useApp();
+  const { currentUser, wallet, settings, topups, ledger, sandboxMode } = data;
   const [amount, setAmount] = useState("500000");
   const [note, setNote] = useState("");
   const [billFile, setBillFile] = useState<File | null>(null);
@@ -50,7 +26,7 @@ export function WalletView({
         </p>
         <button
           type="button"
-          onClick={onRequireLogin}
+          onClick={openAuthDialog}
           className="mt-4 rounded-lg bg-[#E85D2A] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#CF4B19]"
         >
           Đăng nhập ngay
@@ -97,7 +73,7 @@ export function WalletView({
       setBillFile(null);
       setBillPreview("");
       setNote("");
-      await onRefresh();
+      await refreshData();
     } catch {
       toast.error("Lỗi kết nối.");
     } finally {
@@ -125,7 +101,7 @@ export function WalletView({
         return;
       }
       toast.success(`Đã cộng ${formatVND(numeric)} tiền thử vào số dư khả dụng.`);
-      await onRefresh();
+      await refreshData();
     } finally {
       setSubmitting(false);
     }

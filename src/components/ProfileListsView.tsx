@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { useEffect, useState } from "react";
 import {
   CheckCircle2,
   ClipboardList,
@@ -12,25 +13,20 @@ import {
   Wallet as WalletIcon,
 } from "lucide-react";
 import { toast } from "sonner";
+import { useApp } from "@/components/AppContext";
+import { ListingPhoto } from "@/components/ListingPhoto";
 import { DISTRICTS } from "@/lib/catalog";
 import { formatDateTimeVN, formatVND } from "@/lib/format";
-import { ListingPhoto } from "@/components/ListingPhoto";
-import type { BootstrapPayload, District, Listing, Order } from "@/types/secondhand";
+import type { District, Listing, Order } from "@/types/secondhand";
 
 export type AccountSubSection = "profile" | "my-listings" | "saved" | "history";
 
-interface ProfileListsViewProps {
-  section: AccountSubSection;
-  data: BootstrapPayload;
-  onRequireLogin: () => void;
-  onRefresh: () => Promise<void>;
-  onEditListing: (listing: Listing) => void;
-  onToggleSave: (listingId: string) => Promise<void>;
-  onSwitchSection: (section: AccountSubSection) => void;
-  onGoBrowse: () => void;
-  onGoWallet: () => void;
-  onGoOrders: () => void;
-}
+const VALID_SECTIONS: readonly AccountSubSection[] = [
+  "profile",
+  "my-listings",
+  "saved",
+  "history",
+];
 
 const HISTORY_STATUS_LABEL: Record<Order["status"], string> = {
   awaiting_delivery: "Chờ giao nhận",
@@ -46,22 +42,32 @@ const HISTORY_STATUS_LABEL: Record<Order["status"], string> = {
   return_in_transit: "Đang gửi trả",
 };
 
-export function ProfileListsView({
-  section,
-  data,
-  onRequireLogin,
-  onRefresh,
-  onEditListing,
-  onToggleSave,
-  onSwitchSection,
-  onGoBrowse,
-  onGoWallet,
-  onGoOrders,
-}: ProfileListsViewProps) {
+export function ProfileListsView() {
+  const searchParams = useSearchParams();
+  const {
+    data,
+    openAuthDialog,
+    refreshData,
+    openEditListing,
+    toggleSave,
+  } = useApp();
+
+  const rawSection = searchParams.get("section");
+  const section: AccountSubSection =
+    rawSection && (VALID_SECTIONS as readonly string[]).includes(rawSection)
+      ? (rawSection as AccountSubSection)
+      : "profile";
+
   const user = data.currentUser;
   const [displayName, setDisplayName] = useState(user?.displayName ?? "");
   const [district, setDistrict] = useState<District>(user?.district ?? "Cầu Giấy");
   const [savingProfile, setSavingProfile] = useState(false);
+
+  useEffect(() => {
+    if (!user) return;
+    setDisplayName(user.displayName);
+    setDistrict(user.district);
+  }, [user]);
 
   if (!user) {
     return (
@@ -72,7 +78,7 @@ export function ProfileListsView({
         </p>
         <button
           type="button"
-          onClick={onRequireLogin}
+          onClick={openAuthDialog}
           className="mt-4 rounded-lg bg-[#E85D2A] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#CF4B19]"
         >
           Đăng nhập ngay
@@ -102,7 +108,7 @@ export function ProfileListsView({
         return;
       }
       toast.success("Đã cập nhật hồ sơ cá nhân.");
-      await onRefresh();
+      await refreshData();
     } finally {
       setSavingProfile(false);
     }
@@ -139,16 +145,15 @@ export function ProfileListsView({
       }
       toast.success("Đã gỡ tin đăng.");
     }
-    await onRefresh();
+    await refreshData();
   }
 
   return (
     <div className="space-y-4">
       {/* Lối tắt Ví & Đơn hàng (rất tiện trên mobile) */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <button
-          type="button"
-          onClick={onGoWallet}
+        <Link
+          href="/wallet"
           className="flex items-center justify-between rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] p-4 text-left transition hover:border-[#18181B]"
         >
           <span className="inline-flex items-center gap-2.5 text-sm font-semibold text-[#18181B]">
@@ -158,11 +163,10 @@ export function ProfileListsView({
           <span className="font-price text-base font-bold text-[#18181B]">
             {formatVND(data.wallet?.available ?? 0)}
           </span>
-        </button>
+        </Link>
 
-        <button
-          type="button"
-          onClick={onGoOrders}
+        <Link
+          href="/orders"
           className="flex items-center justify-between rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] p-4 text-left transition hover:border-[#18181B]"
         >
           <span className="inline-flex items-center gap-2.5 text-sm font-semibold text-[#18181B]">
@@ -172,7 +176,7 @@ export function ProfileListsView({
           <span className="font-price text-sm font-bold text-[#18181B]">
             {data.orders.length} đơn
           </span>
-        </button>
+        </Link>
       </div>
 
       {/* Tabs mục con */}
@@ -185,10 +189,11 @@ export function ProfileListsView({
             ["history", `Lịch sử (${finishedOrders.length})`],
           ] as const
         ).map(([key, label]) => (
-          <button
+          <Link
             key={key}
-            type="button"
-            onClick={() => onSwitchSection(key)}
+            href={key === "profile" ? "/profile" : `/profile?section=${key}`}
+            replace
+            aria-current={section === key ? "page" : undefined}
             className={`shrink-0 rounded-md px-3.5 py-2 text-xs font-semibold transition ${
               section === key
                 ? "bg-[#18181B] text-white"
@@ -196,7 +201,7 @@ export function ProfileListsView({
             }`}
           >
             {label}
-          </button>
+          </Link>
         ))}
       </div>
 
@@ -317,7 +322,7 @@ export function ProfileListsView({
                   <div className="flex flex-wrap gap-2 border-t border-[#E7E5E4] pt-3 text-xs">
                     <button
                       type="button"
-                      onClick={() => onEditListing(item)}
+                      onClick={() => openEditListing(item)}
                       className="inline-flex items-center gap-1 rounded-md border border-[#E7E5E4] px-3 py-1.5 font-semibold text-[#18181B] hover:bg-[#F6F4EF]"
                     >
                       <Edit3 className="h-3.5 w-3.5" />
@@ -374,13 +379,12 @@ export function ProfileListsView({
                 className="mb-3 h-24 w-auto object-contain"
               />
               <span>Bạn chưa lưu món nào.</span>
-              <button
-                type="button"
-                onClick={onGoBrowse}
+              <Link
+                href="/"
                 className="mt-3 rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-4 py-2 text-xs font-semibold text-[#18181B] transition hover:bg-[#E7E5E4]/50"
               >
                 Khám phá đồ quanh khu
-              </button>
+              </Link>
             </div>
           ) : (
             savedListings.map((item) => (
@@ -406,7 +410,7 @@ export function ProfileListsView({
                 </Link>
                 <button
                   type="button"
-                  onClick={() => onToggleSave(item.id)}
+                  onClick={() => toggleSave(item.id)}
                   className="mt-2 rounded-lg border border-[#E7E5E4] px-3 py-1.5 text-xs font-semibold text-[#18181B] hover:bg-[#F6F4EF]"
                 >
                   Bỏ lưu

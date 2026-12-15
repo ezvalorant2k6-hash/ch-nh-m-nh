@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   CheckCircle2,
@@ -16,24 +16,28 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { toast } from "sonner";
-import { QUICK_CHAT_QUESTIONS, resolveListingImages } from "@/lib/catalog";
-import { formatDateTimeVN, formatRelativeTimeVN, formatVND } from "@/lib/format";
-import { AppHeader, type AppNavRoute } from "@/components/AppHeader";
-import { AuthDialog } from "@/components/AuthDialog";
-import { ListingFormDialog } from "@/components/ListingFormDialog";
+import { useApp } from "@/components/AppContext";
 import { ListingPhoto } from "@/components/ListingPhoto";
-import { NativeDialog } from "@/components/NativeDialog";
-import type { AccountSubSection } from "@/components/ProfileListsView";
-import type { BootstrapPayload, District, Listing } from "@/types/secondhand";
+import { buildBrowseUrl } from "@/lib/browse-filters";
+import { QUICK_CHAT_QUESTIONS, resolveListingImages } from "@/lib/catalog";
+import { getChatThreadUrl } from "@/lib/chat-routes";
+import { formatDateTimeVN, formatRelativeTimeVN, formatVND } from "@/lib/format";
 
 interface ItemDetailViewProps {
-  initialData: BootstrapPayload;
   listingId: string;
 }
 
-export function ItemDetailView({ initialData, listingId }: ItemDetailViewProps) {
+export function ItemDetailView({ listingId }: ItemDetailViewProps) {
   const router = useRouter();
-  const [data, setData] = useState<BootstrapPayload>(initialData);
+  const {
+    data,
+    refreshData,
+    toggleSave,
+    openAuthDialog,
+    openCreateListing,
+    canGoBackInApp,
+  } = useApp();
+
   const listing = useMemo(
     () => data.listings.find((l) => l.id === listingId) ?? null,
     [data.listings, listingId]
@@ -53,30 +57,10 @@ export function ItemDetailView({ initialData, listingId }: ItemDetailViewProps) 
   const [reportReason, setReportReason] = useState("");
   const [submittingReport, setSubmittingReport] = useState(false);
 
-  const [authOpen, setAuthOpen] = useState(false);
-  const [createOpen, setCreateOpen] = useState(false);
-  const [createPresetCategory, setCreatePresetCategory] = useState<Listing["category"] | undefined>(
-    undefined
-  );
-
   const [showStickyBar, setShowStickyBar] = useState(false);
-  const [feedbackOpen, setFeedbackOpen] = useState(false);
-  const [feedbackText, setFeedbackText] = useState("");
-  const [sendingFeedback, setSendingFeedback] = useState(false);
   const heroTriggerRef = useRef<HTMLDivElement>(null);
   const offerSectionRef = useRef<HTMLElement>(null);
   const conditionPopoverId = useId();
-
-  const refreshData = useCallback(async () => {
-    try {
-      const res = await fetch("/api/bootstrap", { cache: "no-store" });
-      if (!res.ok) return;
-      const next = (await res.json()) as BootstrapPayload;
-      setData(next);
-    } catch {
-      // Giữ trạng thái hiện tại
-    }
-  }, []);
 
   useEffect(() => {
     if (!listing) return;
@@ -84,7 +68,7 @@ export function ItemDetailView({ initialData, listingId }: ItemDetailViewProps) 
     setOfferAmount(String(listing.price));
     setActivePhotoIndex(0);
     setTopupNotice(null);
-  }, [listing]);
+  }, [listing?.id, listing?.price]);
 
   useEffect(() => {
     const target = heroTriggerRef.current;
@@ -149,37 +133,6 @@ export function ItemDetailView({ initialData, listingId }: ItemDetailViewProps) 
     }, 0);
   }, [data.listings, selectedIds]);
 
-  function navigateMain(route: AppNavRoute, sub?: AccountSubSection) {
-    if (route === "browse") {
-      router.push("/");
-      return;
-    }
-    const params = new URLSearchParams({ tab: route });
-    if (sub) params.set("section", sub);
-    router.push(`/?${params.toString()}`);
-  }
-
-  async function handleLogout() {
-    await fetch("/api/auth/session", { method: "DELETE" });
-    toast.info("Đã đăng xuất khỏi phiên hiện tại.");
-    await refreshData();
-  }
-
-  async function handleToggleSave(targetId: string) {
-    if (!data.currentUser) {
-      setAuthOpen(true);
-      return;
-    }
-    const res = await fetch(`/api/listings/${targetId}/save`, { method: "POST" });
-    if (!res.ok) {
-      toast.error("Không lưu được món.");
-      return;
-    }
-    const json = (await res.json()) as { saved: boolean };
-    toast.success(json.saved ? "Đã thêm vào danh sách Đã lưu." : "Đã bỏ khỏi danh sách lưu.");
-    await refreshData();
-  }
-
   async function handleShare() {
     const shareUrl = window.location.href;
     if (navigator.share && listing) {
@@ -201,22 +154,22 @@ export function ItemDetailView({ initialData, listingId }: ItemDetailViewProps) 
   function openChatFlow() {
     if (!listing) return;
     if (!data.currentUser) {
-      setAuthOpen(true);
+      openAuthDialog();
       return;
     }
-    const params = new URLSearchParams({
-      tab: "chat",
-      kind: "listing",
-      id: listing.id,
-      peerId: listing.sellerId,
-    });
-    router.push(`/?${params.toString()}`);
+    router.push(
+      getChatThreadUrl({
+        kind: "listing",
+        id: listing.id,
+        peerId: listing.sellerId,
+      })
+    );
   }
 
   async function handleQuickQuestion(question: string) {
     if (!listing) return;
     if (!data.currentUser) {
-      setAuthOpen(true);
+      openAuthDialog();
       return;
     }
     setSendingQuickChat(question);
@@ -235,13 +188,14 @@ export function ItemDetailView({ initialData, listingId }: ItemDetailViewProps) 
         toast.error(json.error || "Không gửi được tin nhắn.");
         return;
       }
-      const params = new URLSearchParams({
-        tab: "chat",
-        kind: "listing",
-        id: listing.id,
-        peerId: listing.sellerId,
-      });
-      router.push(`/?${params.toString()}`);
+      await refreshData();
+      router.push(
+        getChatThreadUrl({
+          kind: "listing",
+          id: listing.id,
+          peerId: listing.sellerId,
+        })
+      );
     } catch {
       toast.error("Lỗi kết nối khi gửi tin nhắn.");
     } finally {
@@ -269,7 +223,7 @@ export function ItemDetailView({ initialData, listingId }: ItemDetailViewProps) 
     e.preventDefault();
     if (!listing) return;
     if (!data.currentUser) {
-      setAuthOpen(true);
+      openAuthDialog();
       return;
     }
     const numericAmount = Math.round(Number(offerAmount));
@@ -324,7 +278,7 @@ export function ItemDetailView({ initialData, listingId }: ItemDetailViewProps) 
     e.preventDefault();
     if (!listing) return;
     if (!data.currentUser) {
-      setAuthOpen(true);
+      openAuthDialog();
       return;
     }
     setSubmittingReport(true);
@@ -353,103 +307,27 @@ export function ItemDetailView({ initialData, listingId }: ItemDetailViewProps) 
     }
   }
 
-  function handleQuickFeedbackClick() {
-    if (data.feedbackFormUrl) {
-      const sep = data.feedbackFormUrl.includes("?") ? "&" : "?";
-      const screenLabel = encodeURIComponent(`item:${listingId}`);
-      const userLabel = encodeURIComponent(data.currentUser?.id ?? "guest");
-      window.open(
-        `${data.feedbackFormUrl}${sep}screen=${screenLabel}&user=${userLabel}`,
-        "_blank",
-        "noopener,noreferrer"
-      );
-      return;
-    }
-    setFeedbackOpen(true);
-  }
-
-  async function handleSubmitFeedback(e: React.FormEvent) {
-    e.preventDefault();
-    const clean = feedbackText.trim();
-    if (clean.length < 5) {
-      toast.error("Vui lòng nhập nội dung góp ý ít nhất 5 ký tự.");
-      return;
-    }
-    setSendingFeedback(true);
-    try {
-      if (data.currentUser) {
-        const res = await fetch("/api/reports", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            kind: "user",
-            targetId: `feedback-item-${listingId}`,
-            reason: `[Góp ý trang chi tiết ${listingId}] ${clean}`,
-          }),
-        });
-        if (!res.ok) {
-          toast.error("Không gửi được góp ý lúc này.");
-          return;
-        }
-      }
-      toast.success("Cảm ơn bạn đã góp ý cho Sạp đồ Si!");
-      setFeedbackText("");
-      setFeedbackOpen(false);
-    } catch {
-      toast.error("Lỗi kết nối khi gửi góp ý.");
-    } finally {
-      setSendingFeedback(false);
-    }
-  }
-
-  const pendingOrdersCount = data.orders.filter(
-    (o) => !["completed", "cancelled", "refunded"].includes(o.status)
-  ).length;
-
   if (!listing) {
     return (
-      <div className="min-h-dvh bg-[#FFFFFF] text-[#18181B]">
-        <AppHeader
-          shopName={data.settings.shopName}
-          activeRoute="browse"
-          currentUser={data.currentUser}
-          wallet={data.wallet}
-          isAdmin={data.isAdmin}
-          searchQuery=""
-          selectedDistrict="ALL"
-          pendingOrdersCount={pendingOrdersCount}
-          onSearchChange={(q) => router.push(q ? `/?q=${encodeURIComponent(q)}` : "/")}
-          onDistrictChange={(d: District | "ALL") =>
-            router.push(d === "ALL" ? "/" : `/?district=${encodeURIComponent(d)}`)
-          }
-          onNavigate={navigateMain}
-          onOpenCreateListing={() => {
-            if (!data.currentUser) setAuthOpen(true);
-            else setCreateOpen(true);
-          }}
-          onOpenAuth={() => setAuthOpen(true)}
-          onLogout={handleLogout}
+      <div className="mx-auto max-w-2xl px-4 py-12 text-center">
+        <img
+          src="/brand/empty-order.png"
+          alt=""
+          width={160}
+          height={140}
+          className="mx-auto mb-4 h-28 w-auto object-contain"
         />
-        <main className="mx-auto max-w-2xl px-4 py-16 text-center">
-          <img
-            src="/brand/empty-order.png"
-            alt=""
-            width={160}
-            height={140}
-            className="mx-auto mb-4 h-28 w-auto object-contain"
-          />
-          <h1 className="text-xl font-bold text-[#18181B]">Không tìm thấy món đồ này</h1>
-          <p className="mt-2 text-sm text-[#71717A]">
-            Món đồ có thể đã được chủ sạp gỡ xuống hoặc đường dẫn không đúng.
-          </p>
-          <Link
-            href="/"
-            className="mt-5 inline-flex items-center gap-2 rounded-lg bg-[#E85D2A] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#CF4B19]"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            Quay lại trang chủ
-          </Link>
-        </main>
+        <h1 className="text-xl font-bold text-[#18181B]">Không tìm thấy món đồ này</h1>
+        <p className="mt-2 text-sm text-[#71717A]">
+          Món đồ có thể đã được chủ sạp gỡ xuống hoặc đường dẫn không đúng.
+        </p>
+        <Link
+          href="/"
+          className="mt-5 inline-flex items-center gap-2 rounded-lg bg-[#E85D2A] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#CF4B19]"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Quay lại chợ
+        </Link>
       </div>
     );
   }
@@ -465,32 +343,7 @@ export function ItemDetailView({ initialData, listingId }: ItemDetailViewProps) 
   const mainPhoto = photos[activePhotoIndex] ?? "";
 
   return (
-    <div className="min-h-dvh bg-[#FFFFFF] pb-24 text-[#18181B] lg:pb-12">
-      <AppHeader
-        shopName={data.settings.shopName}
-        activeRoute="browse"
-        currentUser={data.currentUser}
-        wallet={data.wallet}
-        isAdmin={data.isAdmin}
-        searchQuery=""
-        selectedDistrict="ALL"
-        pendingOrdersCount={pendingOrdersCount}
-        onSearchChange={(q) => router.push(q ? `/?q=${encodeURIComponent(q)}` : "/")}
-        onDistrictChange={(d: District | "ALL") =>
-          router.push(d === "ALL" ? "/" : `/?district=${encodeURIComponent(d)}`)
-        }
-        onNavigate={navigateMain}
-        onOpenCreateListing={() => {
-          if (!data.currentUser) {
-            setAuthOpen(true);
-            return;
-          }
-          setCreatePresetCategory(undefined);
-          setCreateOpen(true);
-        }}
-        onOpenAuth={() => setAuthOpen(true)}
-        onLogout={handleLogout}
-      />
+    <div className="pb-6 text-[#18181B]">
 
       {/* Sticky Action Bar trên Desktop khi cuộn xuống */}
       {showStickyBar && !isOwn && listing.status === "available" ? (
@@ -537,16 +390,17 @@ export function ItemDetailView({ initialData, listingId }: ItemDetailViewProps) 
         </div>
       ) : null}
 
-      <main className="mx-auto max-w-7xl px-4 py-4 md:px-6 md:py-8">
+      <div className="py-1 md:py-3">
         {/* Thanh quay lại gọn trên mobile */}
         <div className="mb-3 flex items-center justify-between lg:hidden">
-          <Link
-            href="/"
+          <button
+            type="button"
+            onClick={() => (canGoBackInApp ? router.back() : router.push("/"))}
             className="inline-flex items-center gap-1.5 rounded-lg bg-[#F6F4EF] px-3 py-1.5 text-xs font-semibold text-[#18181B]"
           >
             <ArrowLeft className="h-4 w-4" />
             Quay lại chợ
-          </Link>
+          </button>
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -558,7 +412,7 @@ export function ItemDetailView({ initialData, listingId }: ItemDetailViewProps) 
             </button>
             <button
               type="button"
-              onClick={() => handleToggleSave(listing.id)}
+              onClick={() => toggleSave(listing.id)}
               aria-label={isSaved ? "Bỏ lưu món" : "Lưu món"}
               className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#E7E5E4] bg-white text-[#18181B]"
             >
@@ -777,7 +631,12 @@ export function ItemDetailView({ initialData, listingId }: ItemDetailViewProps) 
                   Trang chủ
                 </Link>
                 <span aria-hidden="true">/</span>
-                <span>{listing.category}</span>
+                <Link
+                  href={buildBrowseUrl({ category: listing.category })}
+                  className="hover:text-[#18181B]"
+                >
+                  {listing.category}
+                </Link>
                 <span aria-hidden="true">/</span>
                 <span className="truncate text-[#18181B]">{listing.title}</span>
               </nav>
@@ -862,7 +721,7 @@ export function ItemDetailView({ initialData, listingId }: ItemDetailViewProps) 
 
                   <button
                     type="button"
-                    onClick={() => handleToggleSave(listing.id)}
+                    onClick={() => toggleSave(listing.id)}
                     className={`inline-flex items-center justify-center gap-1.5 rounded-lg border px-3 py-3 text-sm font-semibold transition-colors duration-150 ${
                       isSaved
                         ? "border-[#E85D2A] bg-[#FFEDE8] text-[#E85D2A]"
@@ -911,13 +770,12 @@ export function ItemDetailView({ initialData, listingId }: ItemDetailViewProps) 
             ) : (
               <div className="rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] p-3.5 text-xs text-[#18181B]">
                 Đây là món bạn đang đăng. Vào mục{" "}
-                <button
-                  type="button"
-                  onClick={() => navigateMain("account", "my-listings")}
+                <Link
+                  href="/profile?section=my-listings"
                   className="font-semibold text-[#E85D2A] underline underline-offset-2"
                 >
                   Món đã đăng
-                </button>{" "}
+                </Link>{" "}
                 để chỉnh sửa hoặc tạm ngừng.
               </div>
             )}
@@ -1049,13 +907,12 @@ export function ItemDetailView({ initialData, listingId }: ItemDetailViewProps) 
                           : ""}
                         .
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => navigateMain("wallet")}
-                        className="font-semibold text-[#E85D2A] underline underline-offset-2"
+                      <Link
+                        href="/wallet"
+                        className="inline-block font-semibold text-[#E85D2A] underline underline-offset-2"
                       >
                         Mở Ví để nạp tiền ngay →
-                      </button>
+                      </Link>
                     </div>
                   ) : null}
 
@@ -1082,14 +939,7 @@ export function ItemDetailView({ initialData, listingId }: ItemDetailViewProps) 
           </div>
           <button
             type="button"
-            onClick={() => {
-              if (!data.currentUser) {
-                setAuthOpen(true);
-                return;
-              }
-              setCreatePresetCategory(listing.category);
-              setCreateOpen(true);
-            }}
+            onClick={() => openCreateListing({ presetCategory: listing.category })}
             className="inline-flex items-center gap-1.5 rounded-lg bg-[#E85D2A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#CF4B19]"
           >
             <Plus className="h-4 w-4" />
@@ -1131,20 +981,7 @@ export function ItemDetailView({ initialData, listingId }: ItemDetailViewProps) 
             </div>
           </section>
         ) : null}
-      </main>
-
-      {/* Chân trang gọn + Góp ý nhanh */}
-      <footer className="mx-auto mt-4 flex w-full max-w-7xl flex-wrap items-center justify-between gap-2 border-t border-[#E7E5E4] px-4 py-4 text-xs text-[#71717A] md:px-6">
-        <span>Sạp đồ Si · Đồ cũ quanh 6 quận Hà Nội</span>
-        <button
-          type="button"
-          onClick={handleQuickFeedbackClick}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-3 py-1.5 font-medium text-[#18181B] transition hover:bg-[#F6F4EF]"
-        >
-          <Flag className="h-3.5 w-3.5 text-[#E85D2A]" />
-          Góp ý nhanh
-        </button>
-      </footer>
+      </div>
 
       {/* Thanh hành động ghim đáy trên Mobile */}
       {!isOwn && listing.status === "available" ? (
@@ -1168,63 +1005,6 @@ export function ItemDetailView({ initialData, listingId }: ItemDetailViewProps) 
           </button>
         </div>
       ) : null}
-
-      <AuthDialog
-        open={authOpen}
-        onClose={() => setAuthOpen(false)}
-        onSuccess={refreshData}
-      />
-
-      <ListingFormDialog
-        open={createOpen}
-        defaultDistrict={data.currentUser?.district}
-        presetCategory={createPresetCategory}
-        onClose={() => setCreateOpen(false)}
-        onSaved={refreshData}
-      />
-
-      <NativeDialog
-        open={feedbackOpen}
-        onClose={() => setFeedbackOpen(false)}
-        titleId="item-feedback-quick-title"
-        title="Góp ý nhanh cho Sạp đồ Si"
-        subtitle="Chia sẻ điều bạn thấy chưa tiện hoặc lỗi vừa gặp."
-        maxWidthClass="max-w-md"
-      >
-        <form onSubmit={handleSubmitFeedback} className="space-y-4">
-          <div>
-            <label htmlFor="item-quick-fb" className="mb-1.5 block text-xs font-semibold text-[#18181B]">
-              Nội dung góp ý (món đang xem: {listing.title})
-            </label>
-            <textarea
-              id="item-quick-fb"
-              required
-              minLength={5}
-              rows={4}
-              value={feedbackText}
-              onChange={(e) => setFeedbackText(e.target.value)}
-              placeholder="Ví dụ: Ảnh xem trước chưa rõ, nút gửi đề nghị trên máy mình..."
-              className="w-full rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] px-3.5 py-2.5 text-sm text-[#18181B] outline-none focus:border-[#18181B] focus:bg-[#FFFFFF]"
-            />
-          </div>
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setFeedbackOpen(false)}
-              className="rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-4 py-2 text-xs font-semibold text-[#18181B]"
-            >
-              Đóng
-            </button>
-            <button
-              type="submit"
-              disabled={sendingFeedback}
-              className="rounded-lg bg-[#E85D2A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#CF4B19] disabled:opacity-60"
-            >
-              {sendingFeedback ? "Đang gửi..." : "Gửi góp ý"}
-            </button>
-          </div>
-        </form>
-      </NativeDialog>
     </div>
   );
 }

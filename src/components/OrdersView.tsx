@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import {
   AlertTriangle,
@@ -11,20 +13,11 @@ import {
   Truck,
 } from "lucide-react";
 import { toast } from "sonner";
+import { useApp } from "@/components/AppContext";
 import { CANCEL_WINDOW_HOURS, RECONCILIATION_HOURS } from "@/lib/catalog";
 import { formatDateTimeVN, formatVND } from "@/lib/format";
 import { compressImageFile } from "@/lib/image-compress";
-import type { DeliveryMethod, Order, Profile, Review, ShippingPayer } from "@/types/secondhand";
-
-interface OrdersViewProps {
-  currentUser: Profile | null;
-  orders: Order[];
-  reviews: Review[];
-  sandboxMode: boolean;
-  onRequireLogin: () => void;
-  onRefresh: () => Promise<void>;
-  onGoBrowse: () => void;
-}
+import type { DeliveryMethod, Order, ShippingPayer } from "@/types/secondhand";
 
 const STATUS_LABELS: Record<Order["status"], string> = {
   awaiting_delivery: "Chờ thống nhất giao nhận",
@@ -47,22 +40,22 @@ const PAYER_LABELS: Record<ShippingPayer, string> = {
   none: "Không phát sinh phí ship",
 };
 
-export function OrdersView({
-  currentUser,
-  orders,
-  reviews,
-  sandboxMode,
-  onRequireLogin,
-  onRefresh,
-  onGoBrowse,
-}: OrdersViewProps) {
-  const [roleTab, setRoleTab] = useState<"buy" | "sell">("buy");
+export function OrdersView() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const { data, openAuthDialog, refreshData } = useApp();
+  const { currentUser, orders, reviews, sandboxMode } = data;
+  const roleTab = searchParams.get("role") === "sell" ? "sell" : "buy";
   const [deliveryMethod, setDeliveryMethod] = useState<Record<string, DeliveryMethod>>({});
   const [shipPayer, setShipPayer] = useState<Record<string, Exclude<ShippingPayer, "none">>>({});
   const [reasonInputs, setReasonInputs] = useState<Record<string, string>>({});
   const [reviewRating, setReviewRating] = useState<Record<string, number>>({});
   const [reviewText, setReviewText] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
+
+  function switchRoleTab(next: "buy" | "sell") {
+    router.replace(next === "sell" ? "/orders?role=sell" : "/orders", { scroll: false });
+  }
 
   if (!currentUser) {
     return (
@@ -80,7 +73,7 @@ export function OrdersView({
         </p>
         <button
           type="button"
-          onClick={onRequireLogin}
+          onClick={openAuthDialog}
           className="mt-4 rounded-lg bg-[#E85D2A] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#CF4B19]"
         >
           Đăng nhập ngay
@@ -111,7 +104,7 @@ export function OrdersView({
         return;
       }
       toast.success(successMessage);
-      await onRefresh();
+      await refreshData();
     } catch {
       toast.error("Lỗi kết nối.");
     } finally {
@@ -142,7 +135,7 @@ export function OrdersView({
         <div className="inline-flex rounded-lg bg-[#F6F4EF] p-1">
           <button
             type="button"
-            onClick={() => setRoleTab("buy")}
+            onClick={() => switchRoleTab("buy")}
             className={`rounded-md px-4 py-2 text-xs font-semibold transition ${
               roleTab === "buy" ? "bg-[#18181B] text-white" : "text-[#18181B] hover:bg-[#E7E5E4]/50"
             }`}
@@ -151,7 +144,7 @@ export function OrdersView({
           </button>
           <button
             type="button"
-            onClick={() => setRoleTab("sell")}
+            onClick={() => switchRoleTab("sell")}
             className={`rounded-md px-4 py-2 text-xs font-semibold transition ${
               roleTab === "sell" ? "bg-[#18181B] text-white" : "text-[#18181B] hover:bg-[#E7E5E4]/50"
             }`}
@@ -174,13 +167,12 @@ export function OrdersView({
           <p className="mt-1 text-xs text-[#71717A]">
             Khám phá đồ cũ quanh khu hoặc gửi đề nghị giá để bắt đầu giao dịch an toàn.
           </p>
-          <button
-            type="button"
-            onClick={onGoBrowse}
-            className="mt-4 rounded-lg bg-[#E85D2A] px-4 py-2 text-sm font-semibold text-white hover:bg-[#CF4B19]"
+          <Link
+            href="/"
+            className="mt-4 inline-block rounded-lg bg-[#E85D2A] px-4 py-2 text-sm font-semibold text-white hover:bg-[#CF4B19]"
           >
             + Khám phá đồ quanh khu
-          </button>
+          </Link>
         </div>
       ) : (
         <div className="space-y-4">
