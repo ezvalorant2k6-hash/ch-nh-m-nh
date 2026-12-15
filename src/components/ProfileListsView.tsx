@@ -27,6 +27,7 @@ interface ProfileListsViewProps {
   onEditListing: (listing: Listing) => void;
   onToggleSave: (listingId: string) => Promise<void>;
   onSwitchSection: (section: AccountSubSection) => void;
+  onGoBrowse: () => void;
   onGoWallet: () => void;
   onGoOrders: () => void;
 }
@@ -53,6 +54,7 @@ export function ProfileListsView({
   onEditListing,
   onToggleSave,
   onSwitchSection,
+  onGoBrowse,
   onGoWallet,
   onGoOrders,
 }: ProfileListsViewProps) {
@@ -365,8 +367,20 @@ export function ProfileListsView({
       {section === "saved" ? (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
           {savedListings.length === 0 ? (
-            <div className="col-span-full rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] p-8 text-center text-sm text-[#71717A]">
-              Bạn chưa lưu món nào.
+            <div className="col-span-full flex flex-col items-center rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] p-8 text-center text-sm text-[#71717A]">
+              <img
+                src="/brand/empty-saved.png"
+                alt=""
+                className="mb-3 h-24 w-auto object-contain"
+              />
+              <span>Bạn chưa lưu món nào.</span>
+              <button
+                type="button"
+                onClick={onGoBrowse}
+                className="mt-3 rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-4 py-2 text-xs font-semibold text-[#18181B] transition hover:bg-[#E7E5E4]/50"
+              >
+                Khám phá đồ quanh khu
+              </button>
             </div>
           ) : (
             savedListings.map((item) => (
@@ -406,8 +420,13 @@ export function ProfileListsView({
       {section === "history" ? (
         <div className="space-y-2.5">
           {finishedOrders.length === 0 ? (
-            <div className="rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] p-8 text-center text-sm text-[#71717A]">
-              Chưa có giao dịch đã hoàn tất, đã hủy hoặc hoàn tiền.
+            <div className="flex flex-col items-center rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] p-8 text-center text-sm text-[#71717A]">
+              <img
+                src="/brand/empty-history.png"
+                alt=""
+                className="mb-3 h-24 w-auto object-contain"
+              />
+              <span>Chưa có giao dịch đã hoàn tất, đã hủy hoặc hoàn tiền.</span>
             </div>
           ) : (
             finishedOrders.map((o) => (

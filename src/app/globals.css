@@ -72,6 +72,14 @@ select {
   font-size: max(1rem, 1em);
 }
 
+/* Ẩn nút xóa mặc định của trình duyệt trên ô tìm kiếm để tránh trùng 2 dấu X */
+input[type="search"]::-webkit-search-cancel-button,
+input[type="search"]::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
+
 /* Ẩn thanh cuộn phụ nhưng vẫn cho kéo ngang danh mục trên mobile */
 .no-scrollbar {
   -ms-overflow-style: none;

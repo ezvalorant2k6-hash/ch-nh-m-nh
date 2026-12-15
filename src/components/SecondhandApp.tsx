@@ -116,23 +116,42 @@ export function SecondhandApp({ initialData }: { initialData: BootstrapPayload }
 
   async function handleLogout() {
     await fetch("/api/auth/session", { method: "DELETE" });
+    setActiveChatTarget(null);
+    if (window.location.search) {
+      window.history.replaceState(null, "", "/");
+    }
     toast.info("Đã đăng xuất khỏi phiên hiện tại.");
     await refreshData();
   }
 
   function handleHeaderSearchChange(value: string) {
     setSearchQuery(value);
-    if (route !== "browse") setRoute("browse");
+    if (route !== "browse") {
+      setRoute("browse");
+      window.history.replaceState(null, "", "/");
+    }
   }
 
   function handleHeaderDistrictChange(value: District | "ALL") {
     setSelectedDistrict(value);
-    if (route !== "browse") setRoute("browse");
+    if (route !== "browse") {
+      setRoute("browse");
+      window.history.replaceState(null, "", "/");
+    }
   }
 
   function handleNavigate(nextRoute: AppNavRoute, accountSub?: AccountSubSection) {
     setRoute(nextRoute);
     if (accountSub) setAccountSection(accountSub);
+    if (nextRoute === "browse") {
+      window.history.replaceState(null, "", "/");
+      return;
+    }
+    const params = new URLSearchParams({ tab: nextRoute });
+    if (nextRoute === "account" && (accountSub || accountSection)) {
+      params.set("section", accountSub ?? accountSection);
+    }
+    window.history.replaceState(null, "", `/?${params.toString()}`);
   }
 
   function handleQuickFeedbackClick() {
@@ -189,6 +208,12 @@ export function SecondhandApp({ initialData }: { initialData: BootstrapPayload }
   ).length;
 
   const currentUserId = data.currentUser?.id ?? null;
+
+  useEffect(() => {
+    if (currentUserId && activeChatTarget?.peerId === currentUserId) {
+      setActiveChatTarget(null);
+    }
+  }, [currentUserId, activeChatTarget]);
 
   useEffect(() => {
     if (!currentUserId) {
@@ -321,6 +346,7 @@ export function SecondhandApp({ initialData }: { initialData: BootstrapPayload }
             orders={data.orders}
             virtualPartners={data.virtualPartners}
             sandboxMode={data.sandboxMode}
+            peerNames={data.peerNames}
             selectedTarget={activeChatTarget}
             unreadThreadKeys={unreadThreadKeys}
             onSelectTarget={setActiveChatTarget}
@@ -340,7 +366,7 @@ export function SecondhandApp({ initialData }: { initialData: BootstrapPayload }
             sandboxMode={data.sandboxMode}
             onRequireLogin={() => setAuthDialogOpen(true)}
             onRefresh={refreshData}
-            onGoBrowse={() => setRoute("browse")}
+            onGoBrowse={() => handleNavigate("browse")}
           />
         ) : null}
 
@@ -369,6 +395,7 @@ export function SecondhandApp({ initialData }: { initialData: BootstrapPayload }
             }}
             onToggleSave={handleToggleSave}
             onSwitchSection={setAccountSection}
+            onGoBrowse={() => handleNavigate("browse")}
             onGoWallet={() => setRoute("wallet")}
             onGoOrders={() => setRoute("orders")}
           />

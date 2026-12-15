@@ -385,5 +385,6 @@ export interface BootstrapPayload {
   reviews: Review[];
   ledger: LedgerEntry[];
   virtualPartners: Profile[];
+  peerNames?: Record<string, string>;
   stats: MarketplaceStats;
 }

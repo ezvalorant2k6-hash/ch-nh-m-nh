@@ -177,6 +177,47 @@ export async function buildBootstrapPayload(): Promise<BootstrapPayload> {
         : state.settings.bankAccountName,
   };
 
+  const userMessages = uid
+    ? activeMessages.filter(
+        (m) =>
+          m.senderId === uid ||
+          m.peerId === uid ||
+          activeListings.some((l) => l.id === m.listingId && l.sellerId === uid) ||
+          activeWanted.some((w) => w.id === m.wantedId && w.posterId === uid)
+      )
+    : [];
+
+  const userOffers = uid
+    ? state.offers.filter((o) => !o.deletedAt && (o.buyerId === uid || o.sellerId === uid))
+    : [];
+
+  const userOrders = uid
+    ? state.orders.filter((o) => !o.deletedAt && (o.buyerId === uid || o.sellerId === uid))
+    : [];
+
+  const referencedIds = new Set<string>();
+  for (const l of activeListings) referencedIds.add(l.sellerId);
+  for (const w of activeWanted) referencedIds.add(w.posterId);
+  for (const m of userMessages) {
+    referencedIds.add(m.senderId);
+    referencedIds.add(m.peerId);
+  }
+  for (const o of userOffers) {
+    referencedIds.add(o.buyerId);
+    referencedIds.add(o.sellerId);
+  }
+  for (const o of userOrders) {
+    referencedIds.add(o.buyerId);
+    referencedIds.add(o.sellerId);
+  }
+
+  const peerNames: Record<string, string> = {};
+  for (const p of state.profiles) {
+    if (!p.deletedAt && referencedIds.has(p.id)) {
+      peerNames[p.id] = p.displayName;
+    }
+  }
+
   return {
     storageMode: getStorageMode(),
     sandboxMode,
@@ -192,25 +233,9 @@ export async function buildBootstrapPayload(): Promise<BootstrapPayload> {
           .map((s) => s.listingId)
       : [],
     wantedPosts: activeWanted,
-    messages: uid
-      ? activeMessages.filter(
-          (m) =>
-            m.senderId === uid ||
-            m.peerId === uid ||
-            activeListings.some((l) => l.id === m.listingId && l.sellerId === uid) ||
-            activeWanted.some((w) => w.id === m.wantedId && w.posterId === uid)
-        )
-      : [],
-    offers: uid
-      ? state.offers.filter(
-          (o) => !o.deletedAt && (o.buyerId === uid || o.sellerId === uid)
-        )
-      : [],
-    orders: uid
-      ? state.orders.filter(
-          (o) => !o.deletedAt && (o.buyerId === uid || o.sellerId === uid)
-        )
-      : [],
+    messages: userMessages,
+    offers: userOffers,
+    orders: userOrders,
     topups: uid
       ? state.walletTopups
           .filter((t) => !t.deletedAt && t.profileId === uid && (sandboxMode || !t.isSandboxCredit))
@@ -224,6 +249,7 @@ export async function buildBootstrapPayload(): Promise<BootstrapPayload> {
     virtualPartners: sandboxMode
       ? state.profiles.filter((p) => !p.deletedAt && p.isVirtual)
       : [],
+    peerNames,
     stats: buildMarketplaceStats(state),
   };
 }

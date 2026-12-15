@@ -90,7 +90,7 @@ export function AppHeader({
     <header className="sticky top-0 z-30 border-b border-[#E7E5E4] bg-[#FFFFFF]">
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2.5 px-4 py-2.5 md:h-16 md:flex-nowrap md:gap-4 md:px-6 md:py-0">
         {/* Trái: Logo + Sạp đồ Si + Bộ chọn quận (trên cả Mobile Hàng 1 & Desktop) */}
-        <div className="flex min-w-0 shrink-0 items-center gap-2 sm:gap-3.5">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:flex-none sm:gap-3.5">
           <button
             type="button"
             onClick={() => onNavigate("browse")}
@@ -103,23 +103,23 @@ export function AppHeader({
               height={28}
               className="h-6 w-6 shrink-0 object-contain sm:h-7 sm:w-7"
             />
-            <span className="font-brand text-[17px] font-bold tracking-[-0.4px] text-[#18181B] sm:text-[20px]">
+            <span className="font-brand text-[16px] font-bold tracking-[-0.4px] text-[#18181B] sm:text-[20px]">
               {shopName || "Sạp đồ Si"}
             </span>
           </button>
 
-          <div className="relative flex items-center sm:hidden">
+          <div className="relative flex min-w-0 items-center sm:hidden">
             <MapPin
               aria-hidden="true"
-              className="pointer-events-none absolute left-2 h-3 w-3 text-[#18181B]"
+              className="pointer-events-none absolute left-2 h-3.5 w-3.5 text-[#18181B]"
             />
             <select
-              aria-label="Chọn quận Hà Nội"
+              aria-label="Chọn khu vực giao dịch"
               value={selectedDistrict}
               onChange={(e) => onDistrictChange(e.target.value as District | "ALL")}
-              className="h-8 max-w-[106px] cursor-pointer truncate rounded-lg border border-transparent bg-[#F6F4EF] pr-1.5 pl-6 text-xs font-medium text-[#18181B] outline-none focus:border-[#18181B]"
+              className="h-8 w-full max-w-[162px] cursor-pointer truncate whitespace-nowrap rounded-lg border border-transparent bg-[#F6F4EF] pr-1 pl-6 text-xs font-medium text-[#18181B] outline-none focus:border-[#18181B]"
             >
-              <option value="ALL">6 quận</option>
+              <option value="ALL">Tất cả khu vực</option>
               {DISTRICTS.map((d) => (
                 <option key={d} value={d}>
                   {d}
@@ -134,12 +134,12 @@ export function AppHeader({
               className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[#18181B]"
             />
             <select
-              aria-label="Chọn khu vực quận Hà Nội"
+              aria-label="Chọn khu vực giao dịch"
               value={selectedDistrict}
               onChange={(e) => onDistrictChange(e.target.value as District | "ALL")}
               className="h-9 cursor-pointer rounded-lg border border-transparent bg-[#F6F4EF] pr-7 pl-7 text-[13px] font-medium text-[#18181B] outline-none transition hover:border-[#E7E5E4] focus:border-[#18181B] focus:bg-white"
             >
-              <option value="ALL">6 quận Hà Nội</option>
+              <option value="ALL">Tất cả khu vực</option>
               {DISTRICTS.map((d) => (
                 <option key={d} value={d}>
                   {d}
@@ -161,7 +161,7 @@ export function AppHeader({
               type="search"
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="Tìm đèn bàn, nồi cơm, kệ sách quanh bạn..."
+              placeholder="Tìm đèn bàn, nồi cơm, kệ sách..."
               className="h-10 w-full rounded-lg border border-transparent bg-[#F6F4EF] pr-8 pl-9 text-sm text-[#18181B] placeholder:text-[#71717A] outline-none transition focus:border-[#18181B] focus:bg-[#FFFFFF]"
             />
             {searchQuery ? (

@@ -171,7 +171,7 @@ export function BrowseView({
         <div className="flex min-w-0 items-center gap-2">
           <ShieldCheck className="h-4 w-4 shrink-0 text-[#18181B]" strokeWidth={1.75} />
           <span className="truncate sm:hidden">
-            Giữ tiền khi chốt · Phí bảo vệ 0đ (Beta)
+            Giữ tiền khi chốt · Phí 0đ (Beta)
           </span>
           <span className="hidden sm:inline">
             Giao dịch quanh khu · Chỉ giữ tiền khi người bán nhận đề nghị · Phí bảo vệ 0đ (Beta) ·{" "}

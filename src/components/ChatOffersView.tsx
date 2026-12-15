@@ -1,12 +1,31 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, ChevronDown, ImagePlus, Send, Sparkles } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowLeft,
+  CalendarClock,
+  Check,
+  ChevronDown,
+  ImagePlus,
+  Send,
+  Sparkles,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
 import { resolveListingImageUrl } from "@/lib/catalog";
-import { formatDateTimeVN, formatVND } from "@/lib/format";
+import { formatDateTimeVN, formatShortTimeVN, formatVND } from "@/lib/format";
 import { compressImageFile } from "@/lib/image-compress";
+import {
+  encodeScheduleCard,
+  formatDeliveryMethodLabel,
+  formatMeetupDateTime,
+  formatScheduleMessagePreview,
+  formatShippingPayerLabel,
+  parseScheduleCard,
+  type ScheduleProposalPayload,
+  type ScheduleResponsePayload,
+} from "@/lib/schedule-card";
 import type {
   ChatMessage,
   DeliveryMethod,
@@ -24,6 +43,12 @@ export interface ActiveChatTarget {
   peerId: string;
 }
 
+const CHAT_QUICK_REPLIES = [
+  "Mình có món này",
+  "Gửi bạn xem ảnh nhé",
+  "Chốt qua sảnh lấy nha",
+] as const;
+
 interface ChatOffersViewProps {
   currentUser: Profile | null;
   listings: Listing[];
@@ -33,6 +58,7 @@ interface ChatOffersViewProps {
   orders: Order[];
   virtualPartners: Profile[];
   sandboxMode: boolean;
+  peerNames?: Record<string, string>;
   selectedTarget: ActiveChatTarget | null;
   unreadThreadKeys?: Set<string>;
   onSelectTarget: (target: ActiveChatTarget) => void;
@@ -52,6 +78,7 @@ export function ChatOffersView({
   orders,
   virtualPartners,
   sandboxMode,
+  peerNames = {},
   selectedTarget,
   unreadThreadKeys,
   onSelectTarget,
@@ -63,6 +90,7 @@ export function ChatOffersView({
 }: ChatOffersViewProps) {
   const [text, setText] = useState("");
   const [chatFile, setChatFile] = useState<File | null>(null);
+  const [chatFilePreviewUrl, setChatFilePreviewUrl] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
 
   const [counterOfferId, setCounterOfferId] = useState<string | null>(null);
@@ -80,6 +108,44 @@ export function ChatOffersView({
   const [meetupSpot, setMeetupSpot] = useState("");
   const [meetupTime, setMeetupTime] = useState("");
   const [savingDelivery, setSavingDelivery] = useState(false);
+  const [respondingProposalId, setRespondingProposalId] = useState<string | null>(null);
+
+  const chatInputRef = useRef<HTMLInputElement>(null);
+  const meetupTimeInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    return () => {
+      if (chatFilePreviewUrl) {
+        URL.revokeObjectURL(chatFilePreviewUrl);
+      }
+    };
+  }, [chatFilePreviewUrl]);
+
+  const clearAttachedPhoto = useCallback(() => {
+    setChatFile(null);
+    setChatFilePreviewUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+  }, []);
+
+  const resolvePeerName = useCallback(
+    (peerId: string): string => {
+      if (peerNames[peerId]) return peerNames[peerId];
+      const listingMatch = listings.find((l) => l.sellerId === peerId);
+      if (listingMatch) return listingMatch.sellerName;
+      const wantedMatch = wantedPosts.find((w) => w.posterId === peerId);
+      if (wantedMatch) return wantedMatch.posterName;
+      const offerMatch = offers.find((o) => o.buyerId === peerId || o.sellerId === peerId);
+      if (offerMatch) {
+        return offerMatch.buyerId === peerId ? offerMatch.buyerName : offerMatch.sellerName;
+      }
+      const msgMatch = messages.find((m) => m.senderId === peerId);
+      if (msgMatch?.senderName) return msgMatch.senderName;
+      return "Người dùng";
+    },
+    [peerNames, listings, wantedPosts, offers, messages]
+  );
 
   useEffect(() => {
     if (selectedTarget) {
@@ -93,9 +159,11 @@ export function ChatOffersView({
       {
         key: string;
         target: ActiveChatTarget;
-        title: string;
-        peerLabel: string;
+        itemTitle: string;
+        peerName: string;
+        district: string;
         price: number;
+        isWanted: boolean;
         thumbUrl: string;
         lastMessage: string;
         lastAt: string;
@@ -108,14 +176,20 @@ export function ChatOffersView({
         const peer = msg.senderId === currentUser?.id ? msg.peerId : msg.senderId;
         const key = `listing:${msg.listingId}:${peer}`;
         const existing = map.get(key);
-        const lastMsg = msg.text || (msg.imageUrl ? "[Đã gửi ảnh]" : "");
+        const lastMsg = msg.text
+          ? formatScheduleMessagePreview(msg.text)
+          : msg.imageUrl
+            ? "[Đã gửi ảnh]"
+            : "";
         if (!existing || new Date(msg.createdAt) >= new Date(existing.lastAt)) {
           map.set(key, {
             key,
             target: { kind: "listing", id: msg.listingId, peerId: peer },
-            title: l?.title || "Món đồ cũ",
-            peerLabel: l ? `${l.sellerId === peer ? l.sellerName : "Hàng xóm"} · ${l.district}` : "Hàng xóm",
+            itemTitle: l?.title || "Món đồ cũ",
+            peerName: resolvePeerName(peer),
+            district: l?.district ?? "",
             price: l?.price ?? 0,
+            isWanted: false,
             thumbUrl: l ? resolveListingImageUrl(l) : "",
             lastMessage: lastMsg,
             lastAt: msg.createdAt,
@@ -126,14 +200,20 @@ export function ChatOffersView({
         const peer = msg.senderId === currentUser?.id ? msg.peerId : msg.senderId;
         const key = `wanted:${msg.wantedId}:${peer}`;
         const existing = map.get(key);
-        const lastMsg = msg.text || (msg.imageUrl ? "[Đã gửi ảnh]" : "");
+        const lastMsg = msg.text
+          ? formatScheduleMessagePreview(msg.text)
+          : msg.imageUrl
+            ? "[Đã gửi ảnh]"
+            : "";
         if (!existing || new Date(msg.createdAt) >= new Date(existing.lastAt)) {
           map.set(key, {
             key,
             target: { kind: "wanted", id: msg.wantedId, peerId: peer },
-            title: w ? `Cần mua: ${w.title}` : "Tin cần mua",
-            peerLabel: w ? `${w.posterName} · ${w.district}` : "Tin cần mua",
+            itemTitle: w?.title || "Nhu cầu tìm mua",
+            peerName: resolvePeerName(peer),
+            district: w?.district ?? "",
             price: w?.budget ?? 0,
+            isWanted: true,
             thumbUrl: w?.imageUrl || "",
             lastMessage: lastMsg,
             lastAt: msg.createdAt,
@@ -150,9 +230,11 @@ export function ChatOffersView({
         map.set(key, {
           key,
           target: { kind: "listing", id: off.primaryListingId, peerId: peer },
-          title: off.snapshots[0]?.title || l?.title || "Đề nghị mua",
-          peerLabel: `${off.buyerId === currentUser?.id ? off.sellerName : off.buyerName}`,
+          itemTitle: off.snapshots[0]?.title || l?.title || "Đề nghị mua",
+          peerName: off.buyerId === currentUser?.id ? off.sellerName : off.buyerName,
+          district: l?.district ?? off.snapshots[0]?.district ?? "",
           price: off.amount,
+          isWanted: false,
           thumbUrl: off.snapshots[0]?.imageUrl || (l ? resolveListingImageUrl(l) : ""),
           lastMessage: `Đề nghị giá ${formatVND(off.amount)}`,
           lastAt: off.updatedAt,
@@ -163,15 +245,17 @@ export function ChatOffersView({
     return Array.from(map.values()).sort(
       (a, b) => new Date(b.lastAt).getTime() - new Date(a.lastAt).getTime()
     );
-  }, [messages, offers, listings, wantedPosts, currentUser]);
+  }, [messages, offers, listings, wantedPosts, currentUser, resolvePeerName]);
 
-  const activeTarget = selectedTarget ?? threads[0]?.target ?? null;
+  const validSelectedTarget =
+    selectedTarget && selectedTarget.peerId !== currentUser?.id ? selectedTarget : null;
+  const activeTarget = validSelectedTarget ?? threads[0]?.target ?? null;
 
   useEffect(() => {
-    if (!selectedTarget && threads[0]) {
+    if (!validSelectedTarget && threads[0]) {
       onSelectTarget(threads[0].target);
     }
-  }, [selectedTarget, threads, onSelectTarget]);
+  }, [validSelectedTarget, threads, onSelectTarget]);
 
   useEffect(() => {
     if (!activeTarget || !onMarkThreadRead) return;
@@ -238,13 +322,10 @@ export function ChatOffersView({
     } else {
       setDeliveryMethod("pickup");
       setShippingPayer("buyer");
-      setMeetupSpot(
-        activeListing?.meetupSpot ||
-          (activeListing ? `Sảnh / đầu ngõ khu ${activeListing.district}` : "")
-      );
+      setMeetupSpot(activeListing?.meetupSpot || activeWanted?.meetupSpot || "");
       setMeetupTime("");
     }
-  }, [activeOrder, activeListing]);
+  }, [activeOrder, activeListing, activeWanted]);
 
   const isPeerVirtual = useMemo(() => {
     if (!sandboxMode || !activeTarget) return false;
@@ -279,7 +360,7 @@ export function ChatOffersView({
         return;
       }
       setText("");
-      setChatFile(null);
+      clearAttachedPhoto();
       await onRefresh();
     } catch {
       toast.error("Lỗi kết nối khi gửi tin.");
@@ -336,21 +417,72 @@ export function ChatOffersView({
     }
   }
 
+  const activeThreadSummary = threads.find(
+    (t) =>
+      activeTarget &&
+      t.target.kind === activeTarget.kind &&
+      t.target.id === activeTarget.id &&
+      t.target.peerId === activeTarget.peerId
+  );
+
+  const agreedPrice =
+    activeOrder?.amount ??
+    threadOffers[0]?.counterAmount ??
+    threadOffers[0]?.amount ??
+    activeListing?.price ??
+    activeWanted?.budget ??
+    0;
+
+  const activeItemTitle =
+    activeListing?.title ||
+    activeWanted?.title ||
+    activeThreadSummary?.itemTitle ||
+    "Món đồ đang trao đổi";
+
+  const activePeerName = activeTarget
+    ? activeThreadSummary?.peerName || resolvePeerName(activeTarget.peerId)
+    : "Người dùng";
+
+  const activeDistrict = activeListing?.district || activeWanted?.district || "";
+
+  const latestPeerActivityMs = useMemo(() => {
+    if (!currentUser) return 0;
+    let maxMs = 0;
+    for (const m of threadMessages) {
+      if (m.senderId !== currentUser.id) {
+        const t = new Date(m.createdAt).getTime();
+        if (t > maxMs) maxMs = t;
+      }
+    }
+    for (const o of threadOffers) {
+      const peerActed =
+        (o.status === "accepted" || o.status === "countered" || o.status === "rejected") &&
+        o.buyerId === currentUser.id;
+      if (peerActed) {
+        const t = new Date(o.updatedAt).getTime();
+        if (t > maxMs) maxMs = t;
+      }
+    }
+    return maxMs;
+  }, [threadMessages, threadOffers, currentUser]);
+
+  const scheduleResponsesByProposalId = useMemo(() => {
+    const map = new Map<string, ScheduleResponsePayload & { at: string; senderId: string }>();
+    for (const m of threadMessages) {
+      const card = parseScheduleCard(m.text);
+      if (card?.kind === "response") {
+        map.set(card.proposalId, {
+          ...card,
+          at: m.createdAt,
+          senderId: m.senderId,
+        });
+      }
+    }
+    return map;
+  }, [threadMessages]);
+
   async function handleConfirmDeliveryCard() {
     if (!activeTarget || !currentUser) return;
-    const methodLabel =
-      deliveryMethod === "pickup"
-        ? "Tự lấy tại sảnh / đầu ngõ"
-        : deliveryMethod === "seller"
-          ? "Tự giao quanh khu"
-          : "Giao qua hãng";
-    const payerLabel =
-      shippingPayer === "buyer"
-        ? "Người mua"
-        : shippingPayer === "seller"
-          ? "Người bán"
-          : "Chia đôi";
-
     setSavingDelivery(true);
     try {
       if (
@@ -374,35 +506,109 @@ export function ChatOffersView({
           toast.error(json.error || "Không lưu được lịch giao nhận.");
           return;
         }
-        toast.success("Đã lưu lịch hẹn giao nhận vào đơn hàng!");
-        await onRefresh();
-        return;
       }
 
-      // Nếu chưa chốt thành đơn -> gửi thỏa thuận dự kiến trực tiếp vào khung chat
-      const summaryLines = [
-        `[Đề xuất lịch hẹn giao nhận]`,
-        `• Hình thức: ${methodLabel}`,
-        deliveryMethod !== "pickup" ? `• Bên chịu phí ship (ngoài sàn): ${payerLabel}` : null,
-        meetupSpot ? `• Điểm hẹn: ${meetupSpot}` : null,
-        meetupTime ? `• Thời gian: ${meetupTime}` : null,
-      ].filter(Boolean);
+      const proposalPayload: ScheduleProposalPayload = {
+        kind: "proposal",
+        proposalId: `sch_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        method: deliveryMethod,
+        payer: deliveryMethod === "pickup" ? "none" : shippingPayer,
+        meetupSpot: meetupSpot.trim(),
+        meetupTime: meetupTime.trim(),
+        itemTitle: activeItemTitle,
+        agreedPrice,
+      };
 
       const form = new FormData();
       if (activeTarget.kind === "listing") form.set("listingId", activeTarget.id);
       else form.set("wantedId", activeTarget.id);
       form.set("peerId", activeTarget.peerId);
-      form.set("text", summaryLines.join("\n"));
+      form.set("text", encodeScheduleCard(proposalPayload));
 
-      const res = await fetch("/api/messages", { method: "POST", body: form });
-      if (!res.ok) {
-        toast.error("Không gửi được đề xuất lịch hẹn.");
+      const msgRes = await fetch("/api/messages", { method: "POST", body: form });
+      if (!msgRes.ok) {
+        toast.error("Không gửi được thẻ xác nhận lịch hẹn.");
         return;
       }
-      toast.success("Đã gửi thẻ thỏa thuận giao nhận vào khung chat.");
+      toast.success("Đã gửi thẻ xác nhận lịch hẹn vào khung chat!");
+      setMobileDeliveryExpanded(false);
       await onRefresh();
     } finally {
       setSavingDelivery(false);
+    }
+  }
+
+  async function handleScheduleDecision(
+    proposal: ScheduleProposalPayload,
+    decision: "accepted" | "reschedule"
+  ) {
+    if (!activeTarget || !currentUser) return;
+    setRespondingProposalId(proposal.proposalId);
+    try {
+      if (
+        decision === "accepted" &&
+        activeOrder &&
+        (activeOrder.status === "awaiting_delivery" || activeOrder.status === "ready")
+      ) {
+        const orderRes = await fetch(`/api/orders/${activeOrder.id}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "set_delivery",
+            method: proposal.method,
+            payer: proposal.method === "pickup" ? "none" : proposal.payer,
+            meetupSpot: proposal.meetupSpot,
+            meetupTime: proposal.meetupTime,
+            agreedInChat: true,
+          }),
+        });
+        if (!orderRes.ok) {
+          const errJson = (await orderRes.json()) as { error?: string };
+          toast.error(errJson.error || "Không đồng bộ được lịch hẹn vào đơn.");
+          return;
+        }
+      }
+
+      const form = new FormData();
+      if (activeTarget.kind === "listing") form.set("listingId", activeTarget.id);
+      else form.set("wantedId", activeTarget.id);
+      form.set("peerId", activeTarget.peerId);
+      form.set(
+        "text",
+        encodeScheduleCard({
+          kind: "response",
+          proposalId: proposal.proposalId,
+          decision,
+        })
+      );
+
+      const res = await fetch("/api/messages", { method: "POST", body: form });
+      if (!res.ok) {
+        toast.error("Không gửi được phản hồi lịch hẹn.");
+        return;
+      }
+
+      if (decision === "reschedule") {
+        setDeliveryMethod(proposal.method);
+        if (
+          proposal.payer === "buyer" ||
+          proposal.payer === "seller" ||
+          proposal.payer === "split"
+        ) {
+          setShippingPayer(proposal.payer);
+        }
+        setMeetupSpot(proposal.meetupSpot);
+        setMeetupTime(proposal.meetupTime);
+        setMobileDeliveryExpanded(true);
+        setTimeout(() => meetupTimeInputRef.current?.focus(), 60);
+        toast.info("Hãy chọn điểm hẹn hoặc giờ hẹn mới ở Thẻ chốt giao nhận.");
+      } else {
+        toast.success("Đã đồng ý lịch hẹn giao nhận!");
+      }
+
+      await onRefresh();
+    } finally {
+      setRespondingProposalId(null);
     }
   }
 
@@ -410,8 +616,13 @@ export function ChatOffersView({
     const raw = e.target.files?.[0];
     if (!raw) return;
     const compressed = await compressImageFile(raw, { maxDimension: 1000, quality: 0.8 });
+    const preview = URL.createObjectURL(compressed);
     setChatFile(compressed);
-    toast.info("Đã chọn ảnh đính kèm.");
+    setChatFilePreviewUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return preview;
+    });
+    e.target.value = "";
   }
 
   if (!currentUser) {
@@ -439,22 +650,6 @@ export function ChatOffersView({
     );
   }
 
-  const agreedPrice =
-    activeOrder?.amount ??
-    threadOffers[0]?.counterAmount ??
-    threadOffers[0]?.amount ??
-    activeListing?.price ??
-    activeWanted?.budget ??
-    0;
-
-  const activeThreadSummary = threads.find(
-    (t) =>
-      activeTarget &&
-      t.target.kind === activeTarget.kind &&
-      t.target.id === activeTarget.id &&
-      t.target.peerId === activeTarget.peerId
-  );
-
   const deliveryCardBody = (
     <div className="space-y-4">
       <div className="flex items-center gap-3 border-b border-[#E7E5E4] pb-3.5">
@@ -472,23 +667,26 @@ export function ChatOffersView({
           />
         )}
         <div className="min-w-0 flex-1">
-          <h3 className="text-sm font-semibold text-[#18181B]">Thẻ chốt giao nhận</h3>
+          <div className="text-[11px] font-medium uppercase tracking-wide text-[#71717A]">
+            Thẻ chốt giao nhận
+          </div>
+          <h3 className="truncate text-sm font-semibold text-[#18181B]">{activeItemTitle}</h3>
           {agreedPrice > 0 ? (
-            <p className="font-price text-base font-bold text-[#18181B]">
+            <p className="font-price text-base font-bold text-[#E85D2A]">
               Giá chốt: {formatVND(agreedPrice)}
             </p>
-          ) : null}
+          ) : (
+            <p className="text-xs font-medium text-[#18181B]">Thỏa thuận trực tiếp</p>
+          )}
           {activeOrder ? (
             <button
               type="button"
               onClick={onGoOrders}
-              className="text-xs font-semibold text-[#E85D2A] hover:underline"
+              className="text-xs font-semibold text-[#18181B] underline underline-offset-2 hover:text-[#E85D2A]"
             >
               Đơn {activeOrder.orderCode} →
             </button>
-          ) : (
-            <p className="text-xs text-[#71717A]">Thỏa thuận trước hoặc lưu thẳng vào đơn</p>
-          )}
+          ) : null}
         </div>
         {activeListing ? (
           <img
@@ -560,21 +758,48 @@ export function ChatOffersView({
         </div>
       ) : null}
 
-      <div className="space-y-2">
-        <input
-          type="text"
-          value={meetupSpot}
-          onChange={(e) => setMeetupSpot(e.target.value)}
-          placeholder="Điểm hẹn (VD: Sảnh R4 Royal City)"
-          className="w-full rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-3 py-2 text-xs text-[#18181B] outline-none focus:border-[#18181B]"
-        />
-        <input
-          type="text"
-          value={meetupTime}
-          onChange={(e) => setMeetupTime(e.target.value)}
-          placeholder="Giờ hẹn (VD: 19:30 tối nay)"
-          className="w-full rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-3 py-2 text-xs text-[#18181B] outline-none focus:border-[#18181B]"
-        />
+      <div className="space-y-2.5">
+        <div>
+          <label htmlFor="chat-meetup-spot" className="mb-1 block text-[11px] font-medium text-[#71717A]">
+            Điểm hẹn giao nhận
+          </label>
+          <input
+            id="chat-meetup-spot"
+            type="text"
+            value={meetupSpot}
+            onChange={(e) => setMeetupSpot(e.target.value)}
+            placeholder="Nhập điểm hẹn giao nhận"
+            className="w-full rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-3 py-2 text-xs text-[#18181B] outline-none focus:border-[#18181B]"
+          />
+        </div>
+        <div>
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <label htmlFor="chat-meetup-time" className="text-[11px] font-medium text-[#71717A]">
+              Nhập hoặc chọn giờ hẹn
+            </label>
+            {meetupTime ? (
+              <button
+                type="button"
+                onClick={() => setMeetupTime("")}
+                className="text-[11px] font-medium text-[#71717A] hover:text-[#18181B]"
+              >
+                Xóa giờ
+              </button>
+            ) : null}
+          </div>
+          <input
+            ref={meetupTimeInputRef}
+            id="chat-meetup-time"
+            type="datetime-local"
+            aria-label="Nhập hoặc chọn giờ hẹn"
+            value={/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(meetupTime) ? meetupTime.slice(0, 16) : ""}
+            onChange={(e) => setMeetupTime(e.target.value)}
+            className="w-full rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-3 py-2 text-xs text-[#18181B] outline-none focus:border-[#18181B]"
+          />
+          {meetupTime && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(meetupTime) ? (
+            <p className="mt-1 text-[11px] text-[#71717A]">Giờ hẹn hiện tại: {meetupTime}</p>
+          ) : null}
+        </div>
       </div>
 
       <button
@@ -656,15 +881,21 @@ export function ChatOffersView({
                             className="h-2 w-2 shrink-0 rounded-full bg-[#E85D2A]"
                           />
                         ) : null}
-                        <span className="truncate">{t.peerLabel}</span>
+                        <span className="truncate">{t.peerName}</span>
                       </span>
+                      <span className="shrink-0 text-[11px] text-[#71717A] tabular-nums">
+                        {formatShortTimeVN(t.lastAt)}
+                      </span>
+                    </div>
+                    <p className="truncate text-xs font-medium text-[#18181B]">
+                      {t.itemTitle}
                       {t.price > 0 ? (
-                        <span className="font-price shrink-0 text-xs font-bold text-[#18181B]">
-                          {formatVND(t.price)}
+                        <span className="font-price font-bold">
+                          {" · "}
+                          {t.isWanted ? `≤ ${formatVND(t.price)}` : formatVND(t.price)}
                         </span>
                       ) : null}
-                    </div>
-                    <p className="truncate text-xs font-medium text-[#18181B]">{t.title}</p>
+                    </p>
                     <p
                       className={`truncate text-xs ${
                         isUnread ? "font-semibold text-[#18181B]" : "text-[#71717A]"
@@ -713,16 +944,14 @@ export function ChatOffersView({
                 </button>
                 <div className="min-w-0">
                   <h2 className="truncate text-sm font-semibold text-[#18181B]">
-                    {activeThreadSummary?.peerLabel ||
-                      activeListing?.sellerName ||
-                      activeWanted?.posterName ||
-                      "Hàng xóm"}
+                    {activePeerName}
+                    {activeDistrict ? ` · ${activeDistrict}` : ""}
                   </h2>
                   <p className="truncate text-xs text-[#71717A]">
                     {activeListing
                       ? `${activeListing.title} · ${formatVND(activeListing.price)}`
                       : activeWanted
-                        ? `${activeWanted.title} · Ngân sách ${formatVND(activeWanted.budget)}`
+                        ? `${activeWanted.title} · Ngân sách ≤ ${formatVND(activeWanted.budget)}`
                         : "Hội thoại"}
                   </p>
                 </div>
@@ -976,6 +1205,126 @@ export function ChatOffersView({
 
               {threadMessages.map((msg) => {
                 const mine = msg.senderId === currentUser.id;
+                const scheduleCard = parseScheduleCard(msg.text);
+                const msgMs = new Date(msg.createdAt).getTime();
+                const isSeen = mine && latestPeerActivityMs >= msgMs;
+
+                if (scheduleCard?.kind === "response") {
+                  return (
+                    <div key={msg.id} className="flex justify-center">
+                      <div className="inline-flex items-center gap-1.5 rounded-md border border-[#E7E5E4] bg-[#F6F4EF] px-3 py-1.5 text-xs text-[#18181B]">
+                        <Check
+                          className={`h-3.5 w-3.5 ${
+                            scheduleCard.decision === "accepted" ? "text-[#E85D2A]" : "text-[#71717A]"
+                          }`}
+                        />
+                        <span>
+                          {mine ? "Bạn" : activePeerName}{" "}
+                          {scheduleCard.decision === "accepted"
+                            ? "đã đồng ý lịch hẹn giao nhận"
+                            : "đề nghị đổi lịch hẹn"}
+                        </span>
+                        <span className="text-[11px] text-[#71717A] tabular-nums">
+                          · {formatShortTimeVN(msg.createdAt)}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                }
+
+                if (scheduleCard?.kind === "proposal") {
+                  const response = scheduleResponsesByProposalId.get(scheduleCard.proposalId);
+                  const canRespond = !response && !mine;
+                  const statusLabel = response
+                    ? response.decision === "accepted"
+                      ? "Đã đồng ý lịch hẹn"
+                      : "Đề nghị đổi lịch"
+                    : "Chờ xác nhận";
+
+                  return (
+                    <div key={msg.id} className="flex justify-center">
+                      <div className="w-full max-w-md space-y-2.5 rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] p-4 text-xs text-[#18181B]">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E7E5E4] pb-2">
+                          <span className="inline-flex items-center gap-1.5 font-semibold text-[#18181B]">
+                            <CalendarClock className="h-4 w-4 text-[#E85D2A]" />
+                            Lịch hẹn giao nhận
+                          </span>
+                          <span
+                            className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                              response?.decision === "accepted"
+                                ? "bg-[#E85D2A] text-white"
+                                : "border border-[#E7E5E4] bg-[#FFFFFF] text-[#18181B]"
+                            }`}
+                          >
+                            {statusLabel}
+                          </span>
+                        </div>
+
+                        <div className="space-y-1 text-xs">
+                          {scheduleCard.itemTitle ? (
+                            <div className="font-medium text-[#18181B]">
+                              Món: {scheduleCard.itemTitle}
+                              {scheduleCard.agreedPrice && scheduleCard.agreedPrice > 0 ? (
+                                <span className="font-price font-bold">
+                                  {" · "}
+                                  {formatVND(scheduleCard.agreedPrice)}
+                                </span>
+                              ) : null}
+                            </div>
+                          ) : null}
+                          <div>
+                            Hình thức: <strong>{formatDeliveryMethodLabel(scheduleCard.method)}</strong>
+                          </div>
+                          {scheduleCard.method !== "pickup" ? (
+                            <div>
+                              Phí ship (ngoài sàn):{" "}
+                              <strong>{formatShippingPayerLabel(scheduleCard.payer)}</strong>
+                            </div>
+                          ) : null}
+                          {scheduleCard.meetupSpot ? (
+                            <div>
+                              Điểm hẹn: <strong>{scheduleCard.meetupSpot}</strong>
+                            </div>
+                          ) : null}
+                          {scheduleCard.meetupTime ? (
+                            <div>
+                              Thời gian:{" "}
+                              <strong>{formatMeetupDateTime(scheduleCard.meetupTime)}</strong>
+                            </div>
+                          ) : null}
+                        </div>
+
+                        {canRespond ? (
+                          <div className="flex flex-wrap gap-2 pt-1">
+                            <button
+                              type="button"
+                              disabled={respondingProposalId === scheduleCard.proposalId}
+                              onClick={() => handleScheduleDecision(scheduleCard, "accepted")}
+                              className="rounded-lg bg-[#E85D2A] px-3.5 py-1.5 font-semibold text-white hover:bg-[#CF4B19] disabled:opacity-60"
+                            >
+                              Đồng ý
+                            </button>
+                            <button
+                              type="button"
+                              disabled={respondingProposalId === scheduleCard.proposalId}
+                              onClick={() => handleScheduleDecision(scheduleCard, "reschedule")}
+                              className="rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] px-3.5 py-1.5 font-semibold text-[#18181B] hover:bg-[#E7E5E4]/50 disabled:opacity-60"
+                            >
+                              Đổi lịch
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="text-[11px] text-[#71717A] tabular-nums">
+                            {mine
+                              ? `${formatShortTimeVN(msg.createdAt)} · ${isSeen ? "Đã xem" : "Đã gửi"}`
+                              : `${activePeerName} · ${formatShortTimeVN(msg.createdAt)}`}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                }
+
                 return (
                   <div
                     key={msg.id}
@@ -998,16 +1347,59 @@ export function ChatOffersView({
                       ) : null}
                     </div>
                     <span className="mt-1 text-[11px] text-[#71717A] tabular-nums">
-                      {msg.senderName} · {formatDateTimeVN(msg.createdAt)}
+                      {mine
+                        ? `${formatShortTimeVN(msg.createdAt)} · ${isSeen ? "Đã xem" : "Đã gửi"}`
+                        : `${msg.senderName} · ${formatShortTimeVN(msg.createdAt)}`}
                     </span>
                   </div>
                 );
               })}
             </div>
 
+            {/* 3 chip trả lời nhanh */}
+            <div className="no-scrollbar flex shrink-0 items-center gap-1.5 overflow-x-auto border-t border-[#E7E5E4] bg-[#FFFFFF] px-3 pt-2 pb-1">
+              {CHAT_QUICK_REPLIES.map((reply) => (
+                <button
+                  key={reply}
+                  type="button"
+                  onClick={() => {
+                    setText(reply);
+                    chatInputRef.current?.focus();
+                  }}
+                  className="shrink-0 rounded-md border border-[#E7E5E4] bg-[#F6F4EF] px-2.5 py-1 text-xs font-medium text-[#18181B] transition hover:border-[#18181B]"
+                >
+                  {reply}
+                </button>
+              ))}
+            </div>
+
+            {/* Thumbnail xem trước ảnh đính kèm (48x48px + nút X hủy) */}
+            {chatFile && chatFilePreviewUrl ? (
+              <div className="flex shrink-0 items-center gap-2.5 border-t border-[#E7E5E4] bg-[#F6F4EF] px-3 py-2">
+                <div className="relative h-12 w-12 shrink-0">
+                  <img
+                    src={chatFilePreviewUrl}
+                    alt="Xem trước ảnh đính kèm"
+                    className="h-12 w-12 rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] object-cover"
+                  />
+                  <button
+                    type="button"
+                    onClick={clearAttachedPhoto}
+                    aria-label="Hủy ảnh đính kèm"
+                    className="absolute -top-1.5 -right-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#18181B] text-white hover:bg-[#E85D2A]"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+                <span className="min-w-0 flex-1 truncate text-xs text-[#71717A]">
+                  Ảnh đã chọn · Gõ thêm lời nhắn bên dưới hoặc bấm Gửi
+                </span>
+              </div>
+            ) : null}
+
             <form
               onSubmit={handleSendMessage}
-              className="flex shrink-0 items-center gap-2 border-t border-[#E7E5E4] bg-[#FFFFFF] p-3"
+              className="flex shrink-0 items-center gap-2 bg-[#FFFFFF] px-3 pt-1.5 pb-3"
             >
               <label
                 htmlFor="chat-photo"
@@ -1025,14 +1417,11 @@ export function ChatOffersView({
               </label>
 
               <input
+                ref={chatInputRef}
                 type="text"
                 value={text}
                 onChange={(e) => setText(e.target.value)}
-                placeholder={
-                  chatFile
-                    ? `Đã chọn ảnh (${chatFile.name}) · Nhập lời nhắn...`
-                    : "Nhắn hỏi tình trạng món hoặc hẹn giờ xem..."
-                }
+                placeholder="Nhập tin nhắn hoặc hẹn giờ xem..."
                 className="min-w-0 flex-1 rounded-lg border border-transparent bg-[#F6F4EF] px-3.5 py-2 text-sm text-[#18181B] placeholder:text-[#71717A] outline-none focus:border-[#18181B] focus:bg-white"
               />
 
