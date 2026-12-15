@@ -94,7 +94,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-5 md:px-6">{children}</main>
 
       <footer
-        className={`mx-auto mt-6 w-full max-w-7xl flex-wrap items-center justify-between gap-2 border-t border-[#E7E5E4] px-4 py-4 text-xs text-[#71717A] md:px-6 ${
+        className={`mt-6 w-full flex-wrap items-center justify-between gap-2 border-t border-[#E7E5E4] px-4 py-4 text-xs text-[#71717A] md:px-6 lg:px-8 ${
           isChatDetail ? "hidden lg:flex" : "flex"
         } ${isItemDetail ? "mb-20 lg:mb-0" : ""}`}
       >

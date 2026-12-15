@@ -1,45 +1,7 @@
 "use client";
 
-import {
-  Armchair,
-  Baby,
-  BookOpen,
-  Camera,
-  Dumbbell,
-  Gamepad2,
-  Hammer,
-  Lamp,
-  Laptop,
-  LayoutGrid,
-  Music,
-  Package,
-  PawPrint,
-  Refrigerator,
-  Shirt,
-  Smartphone,
-  UtensilsCrossed,
-  type LucideIcon,
-} from "lucide-react";
+import { getCategoryIconInnerSvg } from "@/lib/category-icons";
 import type { Category } from "@/types/secondhand";
-
-const CATEGORY_ICON_MAP: Record<Category, LucideIcon> = {
-  "Thời trang & phụ kiện": Shirt,
-  "Điện thoại & phụ kiện": Smartphone,
-  "Máy tính & thiết bị văn phòng": Laptop,
-  "Điện tử, âm thanh & máy ảnh": Camera,
-  "Đồ gia dụng": Refrigerator,
-  "Nhà bếp": UtensilsCrossed,
-  "Nội thất": Armchair,
-  "Trang trí & đồ dùng nhà cửa": Lamp,
-  "Sách & học tập": BookOpen,
-  "Đồ cho bé": Baby,
-  "Đồ chơi & sưu tầm": Gamepad2,
-  "Thể thao & dã ngoại": Dumbbell,
-  "Nhạc cụ & sở thích": Music,
-  "Dụng cụ & làm vườn": Hammer,
-  "Đồ dùng thú cưng": PawPrint,
-  "Khác": Package,
-};
 
 interface CategoryIconProps {
   category: Category | "ALL";
@@ -50,19 +12,20 @@ interface CategoryIconProps {
 
 export function CategoryIcon({
   category,
-  size = 18,
+  size = 46,
   active = false,
   className = "",
 }: CategoryIconProps) {
-  const Icon = category === "ALL" ? LayoutGrid : (CATEGORY_ICON_MAP[category] ?? Package);
+  const inner = getCategoryIconInnerSvg(category);
+  const circleFill = active ? "#FFEDE8" : "#F6F4EF";
+  const accentStroke = active ? "#FAD4C2" : "#E7E5E4";
+  const fullSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 80 80" aria-hidden="true" focusable="false" fill="none"><circle cx="40" cy="40" r="37" fill="${circleFill}"/><path d="M14 19h3M62 63h3M64 16h2M17 61h2" stroke="${accentStroke}" stroke-width="1.2" stroke-linecap="round"/><ellipse cx="40" cy="71" rx="26" ry="3.5" fill="#18181B" opacity=".08"/>${inner}</svg>`;
+
   return (
-    <Icon
-      size={size}
-      strokeWidth={1.75}
+    <span
+      className={`inline-flex shrink-0 items-center justify-center ${className}`}
       aria-hidden="true"
-      className={`shrink-0 transition-colors duration-150 ${
-        active ? "text-[#E85D2A]" : "text-[#18181B]"
-      } ${className}`}
+      dangerouslySetInnerHTML={{ __html: fullSvg }}
     />
   );
 }

@@ -18,7 +18,7 @@ Mục tiêu của người dùng (**"bro"**): **vừa làm vừa học từ cơ 
 
 ## 3. Nghiệp vụ & Kiến trúc Sàn Sạp đồ Si
 - **Phạm vi địa bàn:** 6 quận Hà Nội cố định (`Ba Đình`, `Đống Đa`, `Cầu Giấy`, `Tây Hồ`, `Thanh Xuân`, `Hai Bà Trưng`), hỗ trợ thêm **Cụm chung cư / Điểm hẹn gợi ý** (không lộ số phòng).
-- **Danh mục & Tình trạng:** Đúng **16 danh mục R04** dùng icon `lucide-react` đơn sắc nét mảnh; chỉ có 2 tình trạng (`Còn mới`, `Đã sử dụng`) kèm tooltip giải thích `(i)`. Một vai trò người dùng thống nhất (vừa đăng bán, vừa mua, vừa đăng tin Cần mua).
+- **Danh mục & Tình trạng:** Đúng **16 danh mục R04** dùng bộ SVG minh họa ấm áp Sạp đồ Si (`src/lib/category-icons.ts`) trình bày 1 hàng cuộn ngang (icon trên, chữ tối đa 2 dòng dưới); chỉ có 2 tình trạng (`Còn mới`, `Đã sử dụng`) kèm tooltip giải thích `(i)`. Một vai trò người dùng thống nhất (vừa đăng bán, vừa mua, vừa đăng tin Cần mua).
 - **Đăng nhập nhanh (Phương án A):** Tên + Email hoặc SĐT lưu trong DB, giữ phiên bằng `HttpOnly` signed cookie (`cho_nha_minh_user`).
 - **Bất biến tiền & giao dịch (không được phá vỡ):**
   - Đề nghị giá (Offer) **KHÔNG khóa tiền khi gửi**, hỗ trợ mua 1 món hoặc mua gộp nhiều món cùng 1 người bán. Nếu ví chưa đủ tiền lúc gửi, người mua có **1 giờ** để nạp thêm (`fundingDeadlineAt`); quá 1 giờ chưa đủ sẽ tự động hủy (`insufficient_balance`).

@@ -165,7 +165,7 @@ export function AppHeader() {
 
   return (
     <header className="sticky top-0 z-30 border-b border-[#E7E5E4] bg-[#FFFFFF]">
-      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2.5 px-4 py-2.5 md:h-16 md:flex-nowrap md:gap-4 md:px-6 md:py-0">
+      <div className="flex w-full flex-wrap items-center justify-between gap-2.5 px-4 py-2.5 md:h-16 md:flex-nowrap md:gap-5 md:px-6 md:py-0 lg:px-8">
         {/* Trái: Logo + Sạp đồ Si + Bộ chọn quận (trên cả Mobile Hàng 1 & Desktop) */}
         <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:flex-none sm:gap-3.5">
           <Link
@@ -231,7 +231,7 @@ export function AppHeader() {
         </div>
 
         {/* Giữa: Ô tìm kiếm chính full-width trên Mobile (Hàng 2) */}
-        <search className="order-3 flex w-full items-center md:order-2 md:max-w-md lg:max-w-lg">
+        <search className="order-3 flex w-full items-center md:order-2 md:flex-1 md:max-w-3xl">
           <form onSubmit={handleSearchSubmit} className="relative w-full">
             <Search
               aria-hidden="true"
@@ -243,7 +243,7 @@ export function AppHeader() {
               value={displayedQuery}
               onChange={(e) => handleSearchChange(e.target.value)}
               placeholder="Tìm đèn bàn, nồi cơm, kệ sách..."
-              className="h-10 w-full rounded-lg border border-transparent bg-[#F6F4EF] pr-8 pl-9 text-sm text-[#18181B] placeholder:text-[#71717A] outline-none transition focus:border-[#18181B] focus:bg-[#FFFFFF]"
+              className="h-10 w-full rounded-lg border border-transparent bg-[#F6F4EF] pr-8 pl-9 text-base text-[#18181B] placeholder:text-[#71717A] outline-none transition focus:border-[#18181B] focus:bg-[#FFFFFF] sm:text-sm"
             />
             {displayedQuery ? (
               <button

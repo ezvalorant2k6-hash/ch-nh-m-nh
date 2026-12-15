@@ -70,7 +70,7 @@ export function BrowseView() {
   function scrollCategories(direction: -1 | 1) {
     const el = catScrollerRef.current;
     if (!el) return;
-    el.scrollBy({ left: direction * 280, behavior: "smooth" });
+    el.scrollBy({ left: direction * 360, behavior: "smooth" });
   }
 
   function updateFilters(patch: Partial<BrowseFilters>) {
@@ -195,14 +195,14 @@ export function BrowseView() {
         </span>
       </div>
 
-      {/* Thanh 16 danh mục đơn sắc + nút mũi tên cuộn ngang trên desktop */}
-      <section aria-label="16 danh mục đồ cũ" className="relative flex items-center gap-2 border-b border-[#E7E5E4] pb-2">
+      {/* Thanh 16 danh mục minh họa 1 hàng cuộn ngang (icon trên, chữ 2 dòng dưới) */}
+      <section aria-label="16 danh mục đồ cũ" className="relative flex items-center gap-1.5 border-b border-[#E7E5E4] pb-3">
         {canScrollLeft ? (
           <button
             type="button"
             onClick={() => scrollCategories(-1)}
             aria-label="Cuộn danh mục sang trái"
-            className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] text-[#18181B] transition hover:bg-[#F6F4EF] sm:inline-flex"
+            className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] text-[#18181B] shadow-xs transition hover:bg-[#F6F4EF] sm:inline-flex"
           >
             <ChevronLeft className="h-4 w-4" />
           </button>
@@ -211,19 +211,29 @@ export function BrowseView() {
         <div
           ref={catScrollerRef}
           onScroll={updateCategoryScrollButtons}
-          className="no-scrollbar flex flex-1 items-center gap-5 overflow-x-auto py-1"
+          className="no-scrollbar flex flex-1 items-start gap-1.5 overflow-x-auto py-1 sm:gap-2"
         >
           <button
             type="button"
             onClick={() => updateFilters({ category: "ALL", page: 1 })}
-            className={`inline-flex shrink-0 items-center gap-2 border-b-2 pb-2 text-[13px] font-medium transition-colors duration-150 ${
+            aria-pressed={selectedCategory === "ALL"}
+            title="Tất cả"
+            className={`group flex w-[78px] shrink-0 flex-col items-center gap-1.5 rounded-lg px-1.5 py-2 text-center transition-colors duration-150 sm:w-[88px] ${
               selectedCategory === "ALL"
-                ? "border-[#E85D2A] font-semibold text-[#E85D2A]"
-                : "border-transparent text-[#18181B] hover:border-[#E7E5E4]"
+                ? "bg-[#FFEDE8]/70 font-semibold text-[#E85D2A]"
+                : "text-[#18181B] hover:bg-[#F6F4EF]"
             }`}
           >
-            <CategoryIcon category="ALL" size={18} active={selectedCategory === "ALL"} />
-            <span>Tất cả</span>
+            <span
+              className={`rounded-full transition-transform duration-150 ${
+                selectedCategory === "ALL"
+                  ? "ring-2 ring-[#E85D2A] ring-offset-1"
+                  : "group-hover:scale-105"
+              }`}
+            >
+              <CategoryIcon category="ALL" size={46} active={selectedCategory === "ALL"} />
+            </span>
+            <span className="line-clamp-2 w-full text-[12px] leading-[1.3]">Tất cả</span>
           </button>
 
           {CATEGORIES.map((cat) => {
@@ -233,14 +243,22 @@ export function BrowseView() {
                 key={cat}
                 type="button"
                 onClick={() => updateFilters({ category: cat as Category, page: 1 })}
-                className={`inline-flex shrink-0 items-center gap-2 border-b-2 pb-2 text-[13px] font-medium whitespace-nowrap transition-colors duration-150 ${
+                aria-pressed={active}
+                title={cat}
+                className={`group flex w-[78px] shrink-0 flex-col items-center gap-1.5 rounded-lg px-1.5 py-2 text-center transition-colors duration-150 sm:w-[88px] ${
                   active
-                    ? "border-[#E85D2A] font-semibold text-[#E85D2A]"
-                    : "border-transparent text-[#18181B] hover:border-[#E7E5E4]"
+                    ? "bg-[#FFEDE8]/70 font-semibold text-[#E85D2A]"
+                    : "text-[#18181B] hover:bg-[#F6F4EF]"
                 }`}
               >
-                <CategoryIcon category={cat} size={18} active={active} />
-                <span>{cat}</span>
+                <span
+                  className={`rounded-full transition-transform duration-150 ${
+                    active ? "ring-2 ring-[#E85D2A] ring-offset-1" : "group-hover:scale-105"
+                  }`}
+                >
+                  <CategoryIcon category={cat} size={46} active={active} />
+                </span>
+                <span className="line-clamp-2 w-full text-[12px] leading-[1.3]">{cat}</span>
               </button>
             );
           })}
@@ -251,7 +269,7 @@ export function BrowseView() {
             type="button"
             onClick={() => scrollCategories(1)}
             aria-label="Cuộn danh mục sang phải"
-            className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] text-[#18181B] transition hover:bg-[#F6F4EF] sm:inline-flex"
+            className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] text-[#18181B] shadow-xs transition hover:bg-[#F6F4EF] sm:inline-flex"
           >
             <ChevronRight className="h-4 w-4" />
           </button>
