@@ -59,13 +59,16 @@ export function ProfileListsView() {
       : "profile";
 
   const user = data.currentUser;
+  const setupPhonePrompt = searchParams.get("setupPhone") === "1";
   const [displayName, setDisplayName] = useState(user?.displayName ?? "");
+  const [phone, setPhone] = useState(user?.phone ?? "");
   const [district, setDistrict] = useState<District>(user?.district ?? "Cầu Giấy");
   const [savingProfile, setSavingProfile] = useState(false);
 
   useEffect(() => {
     if (!user) return;
     setDisplayName(user.displayName);
+    setPhone(user.phone ?? (user.method === "phone" ? user.identifier : ""));
     setDistrict(user.district);
   }, [user]);
 
@@ -100,7 +103,7 @@ export function ProfileListsView() {
       const res = await fetch("/api/auth/session", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ displayName, district }),
+        body: JSON.stringify({ displayName, district, phone }),
       });
       const json = (await res.json()) as { error?: string };
       if (!res.ok) {
@@ -213,9 +216,16 @@ export function ProfileListsView() {
           <div>
             <h1 className="text-lg font-bold text-[#18181B]">Hồ sơ của bạn</h1>
             <p className="mt-0.5 text-xs text-[#71717A]">
-              Cập nhật tên hiển thị và quận mặc định để giao dịch nhanh hơn.
+              Cập nhật tên hiển thị, số điện thoại Zalo và quận mặc định để giao dịch an toàn.
             </p>
           </div>
+
+          {!user.phone || setupPhonePrompt ? (
+            <div className="rounded-lg border border-[#E85D2A]/40 bg-[#FFEDE8] p-3.5 text-xs leading-relaxed text-[#5D1800]">
+              <strong>Cần bổ sung Số điện thoại (Zalo):</strong> Bạn cần nhập SĐT Zalo bên dưới để mở khóa đăng bán món, gửi đề nghị giá và nạp/rút ví. Số này chỉ hiển thị cho bạn và quản trị viên sàn khi đối soát đơn.
+            </div>
+          ) : null}
+
           <div>
             <label htmlFor="prof-name" className="mb-1.5 block text-xs font-semibold text-[#18181B]">
               Tên hiển thị
@@ -227,20 +237,38 @@ export function ProfileListsView() {
               minLength={2}
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
-              className="w-full rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] px-3.5 py-2.5 text-sm outline-none focus:border-[#18181B] focus:bg-[#FFFFFF]"
+              className="w-full rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] px-3.5 py-2.5 text-base outline-none focus:border-[#18181B] focus:bg-[#FFFFFF]"
             />
           </div>
 
           <div>
+            <label htmlFor="prof-phone" className="mb-1.5 block text-xs font-semibold text-[#18181B]">
+              Số điện thoại (Zalo) — riêng tư
+            </label>
+            <input
+              id="prof-phone"
+              type="tel"
+              required
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="Ví dụ: 0912345678"
+              className="w-full rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] px-3.5 py-2.5 text-base outline-none focus:border-[#18181B] focus:bg-[#FFFFFF]"
+            />
+            <p className="mt-1 text-[11px] text-[#71717A]">
+              Chỉ hiển thị với bạn và quản trị viên sàn để hỗ trợ đối soát 48h, không công khai trên trang chợ.
+            </p>
+          </div>
+
+          <div>
             <label htmlFor="prof-id" className="mb-1.5 block text-xs font-semibold text-[#18181B]">
-              SĐT / Email đăng nhập
+              Email đăng nhập
             </label>
             <input
               id="prof-id"
               type="text"
               disabled
-              value={user.identifier}
-              className="w-full rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] px-3.5 py-2.5 text-sm text-[#71717A]"
+              value={user.email || user.identifier}
+              className="w-full rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] px-3.5 py-2.5 text-base text-[#71717A]"
             />
           </div>
 
@@ -252,7 +280,7 @@ export function ProfileListsView() {
               id="prof-dist"
               value={district}
               onChange={(e) => setDistrict(e.target.value as District)}
-              className="w-full rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] px-3.5 py-2.5 text-sm outline-none focus:border-[#18181B] focus:bg-[#FFFFFF]"
+              className="w-full rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] px-3.5 py-2.5 text-base outline-none focus:border-[#18181B] focus:bg-[#FFFFFF]"
             >
               {DISTRICTS.map((d) => (
                 <option key={d} value={d}>

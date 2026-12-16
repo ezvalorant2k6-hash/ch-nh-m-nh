@@ -1,24 +1,23 @@
 import { NextRequest, NextResponse } from "next/server";
-import { jsonError, resolveCurrentProfile } from "@/lib/api-helpers";
+import { jsonError, resolveAuthenticatedProfile } from "@/lib/api-helpers";
 import { isSandboxModeEnabled } from "@/lib/catalog";
 import {
-  cancelOrderInContext,
-  confirmBuyInContext,
-  openDisputeInContext,
-  receiveOrderInContext,
-  refundOrderHold,
-  requestReconciliationInContext,
-  setOrderDeliveryInContext,
-  shipOrderInContext,
-} from "@/lib/domain";
-import { mutateDatabaseState, savePublicUpload } from "@/lib/storage";
-import type { DeliveryMethod, Review, ShippingPayer } from "@/types/secondhand";
+  createOrderReviewRecord,
+  mutateOrderNonFinancialRecord,
+  refundOrderAtomic,
+  savePublicUpload,
+  settleOrderAtomic,
+} from "@/lib/storage";
+import type { DeliveryMethod, ShippingPayer } from "@/types/secondhand";
 
 export async function POST(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const user = await resolveAuthenticatedProfile();
+    if (!user) return jsonError("Vui lòng đăng nhập.", 401);
+
     const { id } = await context.params;
     const contentType = req.headers.get("content-type") ?? "";
 
@@ -44,170 +43,90 @@ export async function POST(
       }
     }
 
-    const result = await mutateDatabaseState(async (state) => {
-      const user = await resolveCurrentProfile(state);
-      if (!user) return { error: "Vui lòng đăng nhập.", status: 401 as const };
-
-      const targetOrder = state.orders.find((o) => o.id === id && !o.deletedAt);
-      if (!targetOrder) return { error: "Không tìm thấy đơn hàng.", status: 404 as const };
-
-      switch (action) {
-        case "confirm_buy": {
-          const order = confirmBuyInContext(state, id, user.id);
-          return { order };
-        }
-        case "set_delivery": {
-          const order = setOrderDeliveryInContext(state, {
-            orderId: id,
-            actorId: user.id,
-            method: String(body.method ?? "") as DeliveryMethod,
-            meetupSpot: typeof body.meetupSpot === "string" ? body.meetupSpot : "",
-            meetupTime: typeof body.meetupTime === "string" ? body.meetupTime : "",
-            senderAddress: String(body.senderAddress ?? ""),
-            recipientAddress: String(body.recipientAddress ?? ""),
-            payer: body.payer as ShippingPayer | undefined,
-            agreedInChat: Boolean(body.agreedInChat ?? true),
-          });
-          return { order };
-        }
-        case "ship_order": {
-          const order = shipOrderInContext(state, id, user.id, handoverImageUrl, false);
-          return { order };
-        }
-        case "virtual_ship": {
-          if (!isSandboxModeEnabled()) {
-            return { error: "Chức năng mô phỏng đang tắt.", status: 403 as const };
-          }
-          if (targetOrder.buyerId !== user.id) {
-            return { error: "Chỉ người mua đơn đối tác ảo mới bấm bước mô phỏng này.", status: 403 as const };
-          }
-          const order = shipOrderInContext(
-            state,
-            id,
-            user.id,
-            handoverImageUrl || "/virtual-handover.svg",
-            true
-          );
-          return { order };
-        }
-        case "receive_order": {
-          const order = receiveOrderInContext(state, id, user.id);
-          return { order };
-        }
-        case "cancel_order": {
-          const order = cancelOrderInContext(state, id, user.id, String(body.reason ?? ""));
-          return { order };
-        }
-        case "open_dispute": {
-          const order = openDisputeInContext(state, id, user.id, String(body.reason ?? ""));
-          return { order };
-        }
-        case "request_reconciliation": {
-          const order = requestReconciliationInContext(
-            state,
-            id,
-            user.id,
-            user.displayName,
-            String(body.reason ?? "")
-          );
-          return { order };
-        }
-        case "request_return": {
-          if (targetOrder.buyerId !== user.id) {
-            return { error: "Chỉ người mua mới được yêu cầu trả hàng.", status: 403 as const };
-          }
-          if (targetOrder.status !== "shipped") {
-            return { error: "Chỉ yêu cầu trả hàng khi đơn đã bàn giao và chưa hoàn tất.", status: 400 as const };
-          }
-          const reason = String(body.reason ?? "").trim();
-          if (!reason) return { error: "Vui lòng nhập lý do trả hàng.", status: 400 as const };
-          const nowIso = new Date().toISOString();
-          targetOrder.status = "return_requested";
-          targetOrder.returnRequest = {
-            reason,
-            status: "requested",
-            requestedAt: nowIso,
-          };
-          targetOrder.updatedAt = nowIso;
-          targetOrder.history.push({
-            at: nowIso,
-            text: `Người mua yêu cầu hoàn hàng (${reason}); tạm khóa giải ngân.`,
-          });
-          return { order: targetOrder };
-        }
-        case "mark_returned": {
-          if (targetOrder.buyerId !== user.id) {
-            return { error: "Chỉ người mua mới xác nhận đã gửi trả.", status: 403 as const };
-          }
-          if (targetOrder.status !== "return_approved" || !targetOrder.returnRequest) {
-            return { error: "Yêu cầu trả hàng chưa được duyệt.", status: 400 as const };
-          }
-          const nowIso = new Date().toISOString();
-          targetOrder.status = "return_in_transit";
-          targetOrder.returnRequest.status = "in_transit";
-          targetOrder.returnRequest.returnedAt = nowIso;
-          targetOrder.updatedAt = nowIso;
-          targetOrder.history.push({
-            at: nowIso,
-            text: "Người mua đã bàn giao trả hàng; chờ người bán/admin xác nhận nhận lại.",
-          });
-          return { order: targetOrder };
-        }
-        case "confirm_return": {
-          if (targetOrder.sellerId !== user.id && !(targetOrder.sellerIsVirtual && targetOrder.buyerId === user.id)) {
-            return { error: "Chỉ người bán nhận lại hàng mới được xác nhận.", status: 403 as const };
-          }
-          if (targetOrder.status !== "return_in_transit" || !targetOrder.returnRequest) {
-            return { error: "Chưa có hàng trả đang chờ xác nhận.", status: 400 as const };
-          }
-          const nowIso = new Date().toISOString();
-          targetOrder.returnRequest.status = "confirmed";
-          targetOrder.returnRequest.confirmedAt = nowIso;
-          refundOrderHold(state, targetOrder, false, nowIso);
-          return { order: targetOrder };
-        }
-        case "review": {
-          if (targetOrder.buyerId !== user.id) {
-            return { error: "Chỉ người mua của đơn mới được đánh giá.", status: 403 as const };
-          }
-          if (targetOrder.status !== "completed") {
-            return { error: "Chỉ đánh giá sau khi đơn đã hoàn tất.", status: 400 as const };
-          }
-          if (state.reviews.some((r) => r.orderId === targetOrder.id && !r.deletedAt)) {
-            return { error: "Đơn này đã được đánh giá trước đó.", status: 400 as const };
-          }
-          const rating = Number(body.rating ?? 5);
-          if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
-            return { error: "Điểm đánh giá phải từ 1 đến 5 sao.", status: 400 as const };
-          }
-          const text = String(body.text ?? "").trim();
-          if (text.length < 3 || text.length > 600) {
-            return { error: "Nhận xét cần từ 3 đến 600 ký tự.", status: 400 as const };
-          }
-          const review: Review = {
-            id: `rev_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-            orderId: targetOrder.id,
-            listingId: targetOrder.listingIds[0] ?? "",
-            sellerId: targetOrder.sellerId,
-            buyerId: user.id,
-            buyerName: user.displayName,
-            rating,
-            text,
-            createdAt: new Date().toISOString(),
-            deletedAt: null,
-          };
-          state.reviews.unshift(review);
-          return { review };
-        }
-        default:
-          return { error: "Thao tác đơn hàng chưa hợp lệ.", status: 400 as const };
+    switch (action) {
+      case "receive_order": {
+        const settled = await settleOrderAtomic({
+          orderId: id,
+          actorId: user.id,
+          mode: "buyer_receive",
+        });
+        if (!settled.ok) return jsonError(settled.error, settled.status);
+        return NextResponse.json({ ok: true, order: settled.order });
       }
-    });
-
-    if ("error" in result && result.error) {
-      return jsonError(result.error, result.status);
+      case "cancel_order": {
+        const refunded = await refundOrderAtomic({
+          orderId: id,
+          actorId: user.id,
+          mode: "cancel_order",
+          reason: String(body.reason ?? ""),
+        });
+        if (!refunded.ok) return jsonError(refunded.error, refunded.status);
+        return NextResponse.json({ ok: true, order: refunded.order });
+      }
+      case "confirm_return": {
+        const refunded = await refundOrderAtomic({
+          orderId: id,
+          actorId: user.id,
+          mode: "confirm_return",
+        });
+        if (!refunded.ok) return jsonError(refunded.error, refunded.status);
+        return NextResponse.json({ ok: true, order: refunded.order });
+      }
+      case "review": {
+        const rating = Number(body.rating ?? 5);
+        if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+          return jsonError("Điểm đánh giá phải từ 1 đến 5 sao.");
+        }
+        const text = String(body.text ?? "").trim();
+        if (text.length < 3 || text.length > 600) {
+          return jsonError("Nhận xét cần từ 3 đến 600 ký tự.");
+        }
+        const rev = await createOrderReviewRecord({
+          orderId: id,
+          buyer: user,
+          rating,
+          text,
+        });
+        if (!rev.ok) return jsonError(rev.error, rev.status);
+        return NextResponse.json({ ok: true, review: rev.review });
+      }
+      case "confirm_buy":
+      case "set_delivery":
+      case "ship_order":
+      case "virtual_ship":
+      case "open_dispute":
+      case "request_reconciliation":
+      case "request_return":
+      case "mark_returned": {
+        if (action === "virtual_ship" && !isSandboxModeEnabled()) {
+          return jsonError("Chức năng mô phỏng đang tắt.", 403);
+        }
+        const res = await mutateOrderNonFinancialRecord({
+          orderId: id,
+          actorId: user.id,
+          actorName: user.displayName,
+          action,
+          handoverImageUrl,
+          reason: String(body.reason ?? ""),
+          delivery:
+            action === "set_delivery"
+              ? {
+                  method: String(body.method ?? "") as DeliveryMethod,
+                  meetupSpot: typeof body.meetupSpot === "string" ? body.meetupSpot : "",
+                  meetupTime: typeof body.meetupTime === "string" ? body.meetupTime : "",
+                  senderAddress: String(body.senderAddress ?? ""),
+                  recipientAddress: String(body.recipientAddress ?? ""),
+                  payer: body.payer as ShippingPayer | undefined,
+                  agreedInChat: Boolean(body.agreedInChat ?? true),
+                }
+              : undefined,
+        });
+        if (!res.ok) return jsonError(res.error, res.status);
+        return NextResponse.json({ ok: true, order: res.order });
+      }
+      default:
+        return jsonError("Thao tác đơn hàng chưa hợp lệ.", 400);
     }
-    return NextResponse.json({ ok: true, ...result });
   } catch (err) {
     return jsonError(err instanceof Error ? err.message : "Không thể xử lý đơn hàng.");
   }

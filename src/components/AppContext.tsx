@@ -180,11 +180,16 @@ export function AppProvider({
         setAuthDialogOpen(true);
         return;
       }
+      if (!data.currentUser.phone?.trim()) {
+        toast.info("Vui lòng bổ sung Số điện thoại (Zalo) trước khi đăng bán món.");
+        router.push("/profile?setupPhone=1");
+        return;
+      }
       setEditingListing(null);
       setPresetCategory(options?.presetCategory);
       setFormDialogOpen(true);
     },
-    [data.currentUser]
+    [data.currentUser, router]
   );
 
   const openEditListing = useCallback((listing: Listing) => {

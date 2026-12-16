@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
-import { refundOrderHold, resolveReconciliationInContext } from "@/lib/domain";
-import { mutateDatabaseState } from "@/lib/storage";
+import {
+  adminTransitionDisputeToReturnApproved,
+  mutateOrderNonFinancialRecord,
+  readDatabaseState,
+  refundOrderAtomic,
+  settleOrderAtomic,
+} from "@/lib/storage";
 
 export async function PATCH(
   req: NextRequest,
@@ -21,127 +26,118 @@ export async function PATCH(
     };
     const action = String(body.action ?? "");
 
-    const result = await mutateDatabaseState((state) => {
-      const order = state.orders.find((o) => o.id === id && !o.deletedAt);
-      if (!order) return { error: "Không tìm thấy đơn hàng.", status: 404 as const };
-
-      const nowIso = new Date().toISOString();
-
-      if (action === "approve_return") {
-        if (order.status !== "return_requested" || !order.returnRequest) {
-          return { error: "Đơn không ở trạng thái chờ duyệt trả hàng.", status: 400 as const };
-        }
-        order.status = "return_approved";
-        order.returnRequest.status = "approved";
-        order.returnRequest.approvedAt = nowIso;
-        order.updatedAt = nowIso;
-        order.history.push({
-          at: nowIso,
-          text: "Admin duyệt yêu cầu trả hàng; chờ người mua gửi trả và xác nhận nhận lại.",
-        });
-        return { order };
-      }
-
-      if (action === "confirm_return") {
-        if (order.status !== "return_in_transit" || !order.returnRequest) {
-          return { error: "Đơn chưa có hàng trả đang vận chuyển.", status: 400 as const };
-        }
-        order.returnRequest.status = "confirmed";
-        order.returnRequest.confirmedAt = nowIso;
-        refundOrderHold(state, order, false, nowIso);
-        return { order };
-      }
-
-      if (action === "resolve_reconciliation") {
-        const outcome =
-          body.outcome === "complete"
-            ? "complete"
-            : body.outcome === "refund"
-              ? "refund"
-              : null;
-        if (!outcome) {
-          return { error: "Kết quả đối soát chưa hợp lệ.", status: 400 as const };
-        }
-        const order = resolveReconciliationInContext(
-          state,
-          id,
-          outcome,
-          String(body.reason ?? "")
-        );
-        return { order };
-      }
-
-      if (action === "resolve_dispute") {
-        const reason = String(body.reason ?? "").trim();
-        if (body.returnRequired === false && body.outcome === "refund") {
-          if (!["disputed", "return_requested"].includes(order.status)) {
-            return { error: "Ngoại lệ không trả hàng chỉ áp dụng cho đơn đang tranh chấp/chờ trả.", status: 400 as const };
-          }
-          if (!reason) {
-            return { error: "Vui lòng ghi rõ lý do áp dụng ngoại lệ không trả hàng.", status: 400 as const };
-          }
-          if (order.dispute) {
-            order.dispute.status = "resolved";
-            order.dispute.outcome = "refund";
-            order.dispute.returnRequired = false;
-            order.dispute.resolvedAt = nowIso;
-          }
-          if (order.returnRequest) {
-            order.returnRequest.status = "waived";
-            order.returnRequest.waivedAt = nowIso;
-            order.returnRequest.decisionReason = reason;
-          }
-          order.history.push({
-            at: nowIso,
-            text: `Admin xử lý ngoại lệ hoàn tiền không cần trả hàng: ${reason}`,
-          });
-          refundOrderHold(state, order, false, nowIso);
-          return { order };
-        }
-
-        if (order.status !== "disputed" || !order.dispute) {
-          return { error: "Đơn không có tranh chấp đang mở.", status: 400 as const };
-        }
-        const outcome = body.outcome === "refund" ? "refund" : body.outcome === "complete" ? "complete" : null;
-        if (!outcome) return { error: "Kết quả xử lý tranh chấp chưa hợp lệ.", status: 400 as const };
-
-        order.dispute.status = "resolved";
-        order.dispute.outcome = outcome;
-        order.dispute.resolvedAt = nowIso;
-
-        if (outcome === "complete") {
-          order.status = order.previousStatus ?? "ready";
-          order.updatedAt = nowIso;
-          order.history.push({
-            at: nowIso,
-            text: "Admin xử lý xong tranh chấp; mở lại luồng để người mua tự xác nhận nhận hàng (chưa giải ngân tự động).",
-          });
-        } else if (order.previousStatus === "shipped") {
-          order.status = "return_approved";
-          order.returnRequest = {
-            reason: order.dispute.reason,
-            status: "approved",
-            requestedAt: nowIso,
-            approvedAt: nowIso,
-          };
-          order.updatedAt = nowIso;
-          order.history.push({
-            at: nowIso,
-            text: "Admin duyệt hoàn tiền sau khi trả hàng; chờ người mua gửi lại món.",
-          });
-        } else {
-          refundOrderHold(state, order, false, nowIso);
-        }
-        return { order };
-      }
-
-      return { error: "Thao tác admin không hợp lệ.", status: 400 as const };
-    });
-
-    if ("error" in result && result.error) {
-      return NextResponse.json({ error: result.error }, { status: result.status });
+    if (action === "approve_return") {
+      const res = await mutateOrderNonFinancialRecord({
+        orderId: id,
+        actorId: "__admin__",
+        action: "admin_approve_return",
+      });
+      if (!res.ok) return NextResponse.json({ error: res.error }, { status: res.status });
+      return NextResponse.json({ ok: true, order: res.order });
     }
-    return NextResponse.json({ ok: true, ...result });
+
+    if (action === "confirm_return") {
+      const res = await refundOrderAtomic({
+        orderId: id,
+        actorId: "__admin__",
+        mode: "confirm_return",
+      });
+      if (!res.ok) return NextResponse.json({ error: res.error }, { status: res.status });
+      return NextResponse.json({ ok: true, order: res.order });
+    }
+
+    if (action === "resolve_reconciliation") {
+      const outcome =
+        body.outcome === "complete"
+          ? "complete"
+          : body.outcome === "refund"
+            ? "refund"
+            : null;
+      if (!outcome) {
+        return NextResponse.json({ error: "Kết quả đối soát chưa hợp lệ." }, { status: 400 });
+      }
+      const note = String(body.reason ?? "");
+      if (outcome === "complete") {
+        const res = await settleOrderAtomic({
+          orderId: id,
+          actorId: "__admin__",
+          mode: "admin_reconciliation",
+          note,
+        });
+        if (!res.ok) return NextResponse.json({ error: res.error }, { status: res.status });
+        return NextResponse.json({ ok: true, order: res.order });
+      }
+
+      const res = await refundOrderAtomic({
+        orderId: id,
+        actorId: "__admin__",
+        mode: "admin_reconciliation_refund",
+        reason: note,
+      });
+      if (!res.ok) return NextResponse.json({ error: res.error }, { status: res.status });
+      return NextResponse.json({ ok: true, order: res.order });
+    }
+
+    if (action === "resolve_dispute") {
+      const reason = String(body.reason ?? "").trim();
+      if (body.returnRequired === false && body.outcome === "refund") {
+        const res = await refundOrderAtomic({
+          orderId: id,
+          actorId: "__admin__",
+          mode: "admin_dispute_waive_refund",
+          reason,
+        });
+        if (!res.ok) return NextResponse.json({ error: res.error }, { status: res.status });
+        return NextResponse.json({ ok: true, order: res.order });
+      }
+
+      const outcome =
+        body.outcome === "refund"
+          ? "refund"
+          : body.outcome === "complete"
+            ? "complete"
+            : null;
+      if (!outcome) {
+        return NextResponse.json({ error: "Kết quả xử lý tranh chấp chưa hợp lệ." }, { status: 400 });
+      }
+
+      if (outcome === "complete") {
+        const res = await mutateOrderNonFinancialRecord({
+          orderId: id,
+          actorId: "__admin__",
+          action: "admin_reopen_dispute",
+        });
+        if (!res.ok) return NextResponse.json({ error: res.error }, { status: res.status });
+        return NextResponse.json({ ok: true, order: res.order });
+      }
+
+      // outcome === "refund": kiểm tra previousStatus để xem có cần quy trình trả hàng không
+      const state = await readDatabaseState();
+      const targetOrder = state.orders.find((o) => o.id === id && !o.deletedAt);
+      if (!targetOrder) {
+        return NextResponse.json({ error: "Không tìm thấy đơn hàng." }, { status: 404 });
+      }
+      if (targetOrder.status !== "disputed" || !targetOrder.dispute) {
+        return NextResponse.json({ error: "Đơn không có tranh chấp đang mở." }, { status: 400 });
+      }
+
+      if (targetOrder.previousStatus === "shipped") {
+        const res = await adminTransitionDisputeToReturnApproved(id);
+        if (!res.ok) return NextResponse.json({ error: res.error }, { status: res.status });
+        return NextResponse.json({ ok: true, order: res.order });
+      }
+
+      const res = await refundOrderAtomic({
+        orderId: id,
+        actorId: "__admin__",
+        mode: "admin_dispute_refund",
+        reason,
+      });
+      if (!res.ok) return NextResponse.json({ error: res.error }, { status: res.status });
+      return NextResponse.json({ ok: true, order: res.order });
+    }
+
+    return NextResponse.json({ error: "Thao tác admin không hợp lệ." }, { status: 400 });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Không thể xử lý đơn hàng." },

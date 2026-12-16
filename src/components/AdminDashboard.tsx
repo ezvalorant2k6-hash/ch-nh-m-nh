@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
+  ArrowDownToLine,
   ArrowLeft,
   CheckCircle2,
   Eye,
@@ -17,7 +18,13 @@ import { toast } from "sonner";
 import { formatDateTimeVN, formatVND } from "@/lib/format";
 import { compressImageFile } from "@/lib/image-compress";
 import { NativeDialog } from "@/components/NativeDialog";
-import type { Order, Report, ShopSettings, WalletTopup } from "@/types/secondhand";
+import type {
+  Order,
+  Report,
+  ShopSettings,
+  WalletTopup,
+  WalletWithdrawal,
+} from "@/types/secondhand";
 
 const ADMIN_ORDER_STATUS_LABELS: Record<Order["status"], string> = {
   awaiting_delivery: "Chờ thống nhất giao nhận",
@@ -39,15 +46,23 @@ const ADMIN_REPORT_STATUS_LABELS: Record<Report["status"], string> = {
   dismissed: "Đã bỏ qua",
 };
 
+interface AdminContactInfo {
+  displayName: string;
+  phone: string;
+  email: string;
+}
+
 interface AdminOverviewData {
   storageMode: "supabase" | "local";
   settings: ShopSettings;
   topups: WalletTopup[];
+  withdrawals: WalletWithdrawal[];
   orders: Order[];
   allOrdersCount: number;
   reports: Report[];
   listingsCount: number;
   profilesCount: number;
+  contacts: Record<string, AdminContactInfo>;
 }
 
 export function AdminDashboard({
@@ -59,9 +74,10 @@ export function AdminDashboard({
   const [pin, setPin] = useState("");
   const [loggingIn, setLoggingIn] = useState(false);
 
-  const [tab, setTab] = useState<"bills" | "disputes" | "settings">("bills");
+  const [tab, setTab] = useState<"bills" | "withdrawals" | "disputes" | "settings">("bills");
   const [overview, setOverview] = useState<AdminOverviewData | null>(null);
   const [billNotes, setBillNotes] = useState<Record<string, string>>({});
+  const [withdrawalNotes, setWithdrawalNotes] = useState<Record<string, string>>({});
   const [proofPreviewId, setProofPreviewId] = useState<string | null>(null);
   const [exceptionReasons, setExceptionReasons] = useState<Record<string, string>>({});
 
@@ -145,6 +161,31 @@ export function AdminDashboard({
       billStatus === "manual_verified"
         ? "Đã duyệt bill và cộng tiền vào ví người dùng!"
         : "Đã đánh dấu cần kiểm tra lại."
+    );
+    await loadOverview();
+  }
+
+  async function handleReviewWithdrawal(
+    withdrawalId: string,
+    decision: "completed" | "rejected"
+  ) {
+    const res = await fetch(`/api/admin/withdrawals/${withdrawalId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        decision,
+        adminNote: withdrawalNotes[withdrawalId] ?? "",
+      }),
+    });
+    const data = (await res.json()) as { error?: string };
+    if (!res.ok) {
+      toast.error(data.error || "Không xử lý được lệnh rút.");
+      return;
+    }
+    toast.success(
+      decision === "completed"
+        ? "Đã xác nhận chuyển khoản rút tiền!"
+        : "Đã từ chối lệnh rút và hoàn lại tiền về ví người dùng."
     );
     await loadOverview();
   }
@@ -263,6 +304,13 @@ export function AdminDashboard({
 
   const pendingTopupsCount =
     overview?.topups.filter((t) => !t.isSandboxCredit && t.billStatus === "pending").length ?? 0;
+  const pendingWithdrawalsCount =
+    overview?.withdrawals?.filter((w) => w.status === "pending").length ?? 0;
+
+  const formatContactPhone = (profileId: string) => {
+    const info = overview?.contacts?.[profileId];
+    return info?.phone ? ` · Zalo: ${info.phone}` : "";
+  };
 
   return (
     <div className="min-h-dvh bg-[#F6F4EF]">
@@ -308,6 +356,16 @@ export function AdminDashboard({
           >
             <ShieldCheck className="h-4 w-4" />
             Duyệt bill nạp ví ({pendingTopupsCount} chờ)
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("withdrawals")}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold ${
+              tab === "withdrawals" ? "bg-[#18181B] text-white" : "border border-[#E7E5E4] bg-[#FFFFFF] text-[#18181B]"
+            }`}
+          >
+            <ArrowDownToLine className="h-4 w-4" />
+            Duyệt lệnh rút ví ({pendingWithdrawalsCount} chờ)
           </button>
           <button
             type="button"
@@ -371,8 +429,8 @@ export function AdminDashboard({
                       ) : null}
                     </div>
                     <div className="text-xs text-[#18181B]">
-                      Người nạp: <strong>{t.profileName}</strong> ·{" "}
-                      {formatDateTimeVN(t.createdAt)}
+                      Người nạp: <strong>{t.profileName}</strong>
+                      {formatContactPhone(t.profileId)} · {formatDateTimeVN(t.createdAt)}
                     </div>
                     {t.billNote ? (
                       <div className="text-xs text-[#71717A]">Ghi chú: {t.billNote}</div>
@@ -430,7 +488,90 @@ export function AdminDashboard({
           </section>
         ) : null}
 
-        {/* Tab 2: Đối soát, Tranh chấp, Hoàn trả & Báo cáo */}
+        {/* Tab 2: Duyệt lệnh rút ví */}
+        {tab === "withdrawals" ? (
+          <section className="space-y-3">
+            {!overview || (overview.withdrawals?.length ?? 0) === 0 ? (
+              <div className="rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] p-8 text-center text-sm text-[#71717A]">
+                Chưa có lệnh rút tiền nào.
+              </div>
+            ) : (
+              overview.withdrawals.map((w) => (
+                <article
+                  key={w.id}
+                  className="flex flex-col justify-between gap-4 rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] p-5 md:flex-row md:items-center"
+                >
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-price text-base font-bold text-[#18181B]">
+                        -{formatVND(w.amount)}
+                      </span>
+                      <span
+                        className={`rounded-md px-2.5 py-0.5 text-[11px] font-semibold ${
+                          w.status === "completed"
+                            ? "bg-[#F6F4EF] text-[#18181B]"
+                            : w.status === "rejected"
+                              ? "bg-[#FFEDE8] text-[#BA1A1A]"
+                              : "bg-[#FFEDE8] text-[#5D1800]"
+                        }`}
+                      >
+                        {w.status === "completed"
+                          ? "Đã chuyển khoản"
+                          : w.status === "rejected"
+                            ? "Đã từ chối & hoàn ví"
+                            : "Chờ chuyển khoản"}
+                      </span>
+                    </div>
+                    <div className="text-xs text-[#18181B]">
+                      Người rút: <strong>{w.profileName}</strong>
+                      {formatContactPhone(w.profileId)} · {formatDateTimeVN(w.createdAt)}
+                    </div>
+                    <div className="text-xs text-[#18181B]">
+                      Nhận tiền: <strong>{w.bankName}</strong> ·{" "}
+                      <span className="font-mono font-semibold">{w.bankAccountNumber}</span> ·{" "}
+                      {w.bankAccountName}
+                    </div>
+                    {w.note ? <div className="text-xs text-[#71717A]">Ghi chú: {w.note}</div> : null}
+                    {w.adminNote ? (
+                      <div className="text-xs text-[#71717A]">Admin: {w.adminNote}</div>
+                    ) : null}
+                  </div>
+
+                  {w.status === "pending" ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        value={withdrawalNotes[w.id] ?? w.adminNote}
+                        onChange={(e) =>
+                          setWithdrawalNotes((prev) => ({ ...prev, [w.id]: e.target.value }))
+                        }
+                        placeholder="Mã giao dịch / ghi chú..."
+                        className="rounded-lg border border-[#E7E5E4] bg-[#F6F4EF] px-3 py-1.5 text-xs text-[#18181B] outline-none focus:border-[#18181B] focus:bg-[#FFFFFF]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleReviewWithdrawal(w.id, "completed")}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#E85D2A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#CF4B19]"
+                      >
+                        <CheckCircle2 className="h-4 w-4" />
+                        Đã chuyển khoản
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleReviewWithdrawal(w.id, "rejected")}
+                        className="rounded-lg border border-[#BA1A1A] bg-[#FFEDE8] px-3 py-2 text-xs font-semibold text-[#BA1A1A]"
+                      >
+                        Từ chối & Hoàn ví
+                      </button>
+                    </div>
+                  ) : null}
+                </article>
+              ))
+            )}
+          </section>
+        ) : null}
+
+        {/* Tab 3: Đối soát, Tranh chấp, Hoàn trả & Báo cáo */}
         {tab === "disputes" ? (
           <section className="space-y-5">
             <div className="space-y-3">
@@ -453,7 +594,9 @@ export function AdminDashboard({
                           {o.orderCode} · {o.productSnapshots.map((s) => s.title).join(", ")}
                         </strong>
                         <div className="text-[#71717A]">
-                          Mua: {o.buyerName} · Bán: {o.sellerName} · Số tiền:{" "}
+                          Mua: {o.buyerName}
+                          {formatContactPhone(o.buyerId)} · Bán: {o.sellerName}
+                          {formatContactPhone(o.sellerId)} · Số tiền:{" "}
                           <strong className="font-price text-[#18181B]">{formatVND(o.amount)}</strong>
                         </div>
                       </div>
@@ -608,7 +751,8 @@ export function AdminDashboard({
                         [{r.kind === "product" ? "Món hàng" : "Tài khoản / Góp ý"}] {r.targetLabel}
                       </div>
                       <div className="text-[#71717A]">
-                        {r.reporterName}: {r.reason}
+                        {r.reporterName}
+                        {formatContactPhone(r.reporterId)}: {r.reason}
                       </div>
                     </div>
                     <div className="flex items-center gap-2">

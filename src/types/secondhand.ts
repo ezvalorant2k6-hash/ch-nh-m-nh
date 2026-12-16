@@ -62,10 +62,15 @@ export type ShippingPayer = "buyer" | "seller" | "split" | "none";
 
 export type BillStatus = "pending" | "manual_verified" | "needs_review";
 
+export type WithdrawalStatus = "pending" | "completed" | "rejected";
+
 export interface Profile {
   id: string;
+  authUserId?: string | null;
   displayName: string;
   identifier: string; // Email hoặc SĐT đã chuẩn hóa
+  email?: string;
+  phone?: string;
   method: "phone" | "email" | "virtual";
   district: District;
   isVirtual: boolean;
@@ -84,7 +89,25 @@ export interface Wallet {
   shippingPaid: number;
   refundPending: number;
   refundPaid: number;
+  withdrawPending?: number;
+  withdrawPaid?: number;
   updatedAt: string;
+}
+
+export interface WalletWithdrawal {
+  id: string;
+  profileId: string;
+  profileName: string;
+  amount: number;
+  bankName: string;
+  bankAccountNumber: string;
+  bankAccountName: string;
+  note: string;
+  status: WithdrawalStatus;
+  adminNote: string;
+  createdAt: string;
+  reviewedAt: string | null;
+  deletedAt: string | null;
 }
 
 export interface WalletTopup {
@@ -369,6 +392,7 @@ export interface MarketplaceStats {
 export interface BootstrapPayload {
   storageMode: "supabase" | "local";
   sandboxMode: boolean;
+  googleOAuthEnabled?: boolean;
   feedbackFormUrl: string;
   isAdmin: boolean;
   currentUser: Profile | null;
@@ -381,6 +405,7 @@ export interface BootstrapPayload {
   offers: Offer[];
   orders: Order[];
   topups: WalletTopup[];
+  withdrawals?: WalletWithdrawal[];
   serviceRequests: ServiceRequest[];
   reviews: Review[];
   ledger: LedgerEntry[];

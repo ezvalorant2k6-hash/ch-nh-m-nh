@@ -1,11 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { jsonError, resolveCurrentProfile } from "@/lib/api-helpers";
+import { jsonError, resolveAuthenticatedProfile } from "@/lib/api-helpers";
 import { estimateShipping } from "@/lib/shipping";
-import { mutateDatabaseState, savePublicUpload } from "@/lib/storage";
+import { createServiceRequestRecord, savePublicUpload } from "@/lib/storage";
 import type { ServiceRequest } from "@/types/secondhand";
 
 export async function POST(req: NextRequest) {
   try {
+    const user = await resolveAuthenticatedProfile();
+    if (!user) return jsonError("Vui lòng đăng nhập.", 401);
+
     const form = await req.formData();
     const type = String(form.get("type") ?? "");
     if (type !== "forward" && type !== "storage") {
@@ -58,44 +61,29 @@ export async function POST(req: NextRequest) {
       return jsonError("Gửi hộ đơn đã chốt cần kèm đủ ảnh món và ảnh xác nhận đã chốt đơn.");
     }
 
-    const result = await mutateDatabaseState(async (state) => {
-      const user = await resolveCurrentProfile(state);
-      if (!user) return { error: "Vui lòng đăng nhập.", status: 401 as const };
+    const reqRow: ServiceRequest = {
+      id: `srv_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      profileId: user.id,
+      profileName: user.displayName,
+      type,
+      orderId,
+      itemTitle,
+      packing: type === "forward" ? packing : false,
+      warehouseId,
+      warehouseMode,
+      senderAddress,
+      recipientAddress,
+      note,
+      itemImageUrl,
+      dealImageUrl,
+      shippingQuote,
+      status: "submitted_demo",
+      createdAt: new Date().toISOString(),
+      deletedAt: null,
+    };
 
-      if (type === "forward" && orderId) {
-        const order = state.orders.find(
-          (o) => o.id === orderId && !o.deletedAt && (o.buyerId === user.id || o.sellerId === user.id)
-        );
-        if (!order) {
-          return { error: "Không tìm thấy đơn đã chốt thuộc tài khoản của bạn.", status: 400 as const };
-        }
-      }
-
-      const reqRow: ServiceRequest = {
-        id: `srv_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-        profileId: user.id,
-        profileName: user.displayName,
-        type,
-        orderId,
-        itemTitle,
-        packing: type === "forward" ? packing : false,
-        warehouseId,
-        warehouseMode,
-        senderAddress,
-        recipientAddress,
-        note,
-        itemImageUrl,
-        dealImageUrl,
-        shippingQuote,
-        status: "submitted_demo",
-        createdAt: new Date().toISOString(),
-        deletedAt: null,
-      };
-      state.serviceRequests.unshift(reqRow);
-      return { serviceRequest: reqRow };
-    });
-
-    if ("error" in result && result.error) {
+    const result = await createServiceRequestRecord(reqRow, type === "forward");
+    if (!result.ok) {
       return jsonError(result.error, result.status);
     }
     return NextResponse.json({ ok: true, serviceRequest: result.serviceRequest }, { status: 201 });

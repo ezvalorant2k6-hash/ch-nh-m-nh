@@ -9,12 +9,15 @@ import {
   receiveOrderInContext,
   reconcileExpiredOffersInContext,
   requestReconciliationInContext,
+  requestWithdrawalInContext,
   resolveReconciliationInContext,
+  reviewWithdrawalInContext,
   setOrderDeliveryInContext,
   sumAllWallets,
   tryAcceptOfferInContext,
   withdrawOrRejectOfferInContext,
   type DomainContext,
+  type WithdrawalContext,
 } from "@/lib/domain";
 import { estimateShipping } from "@/lib/shipping";
 import type { Listing, Profile, Wallet } from "@/types/secondhand";
@@ -328,4 +331,76 @@ test("Ước tính cước Gửi hộ giữ nguyên hàm lõi tương thích", (
   });
   assert.equal(q1.totalKm, 8);
   assert.equal(q1.quote, 48_000);
+});
+
+test("Rút tiền ví khóa nguyên tử: chống rút đúp, duyệt rút & từ chối hoàn ví bảo toàn tổng tiền", () => {
+  const { ctx, buyerA } = buildContext();
+  const wCtx: WithdrawalContext = { ...ctx, walletWithdrawals: [] };
+  const initialTotal = sumAllWallets(wCtx.wallets);
+
+  // Rút 600k (khả dụng còn 400k, đang chờ rút 600k)
+  const wd1 = requestWithdrawalInContext(wCtx, {
+    profile: buyerA,
+    amount: 600_000,
+    bankName: "Vietcombank",
+    bankAccountNumber: "001100999888",
+    bankAccountName: "NGUYEN VAN A",
+  });
+  assert.equal(wd1.status, "pending");
+  assert.equal(wCtx.wallets[0].available, 400_000);
+  assert.equal(wCtx.wallets[0].withdrawPending, 600_000);
+  assert.equal(sumAllWallets(wCtx.wallets), initialTotal);
+
+  // Bấm đúp rút thêm 600k nữa -> phải bị chặn vì available chỉ còn 400k
+  assert.throws(
+    () =>
+      requestWithdrawalInContext(wCtx, {
+        profile: buyerA,
+        amount: 600_000,
+        bankName: "Vietcombank",
+        bankAccountNumber: "001100999888",
+        bankAccountName: "NGUYEN VAN A",
+      }),
+    /chưa đủ/i
+  );
+
+  // Admin từ chối -> hoàn lại đúng 600k về available
+  reviewWithdrawalInContext(wCtx, {
+    withdrawalId: wd1.id,
+    decision: "rejected",
+    adminNote: "Sai tên chủ tài khoản",
+  });
+  assert.equal(wd1.status, "rejected");
+  assert.equal(wCtx.wallets[0].available, 1_000_000);
+  assert.equal(wCtx.wallets[0].withdrawPending, 0);
+  assert.equal(sumAllWallets(wCtx.wallets), initialTotal);
+
+  // Chặn duyệt lại lệnh đã xử lý
+  assert.throws(
+    () =>
+      reviewWithdrawalInContext(wCtx, {
+        withdrawalId: wd1.id,
+        decision: "completed",
+      }),
+    /đã được xử lý/i
+  );
+
+  // Tạo lệnh rút mới 300k & Admin duyệt hoàn tất
+  const wd2 = requestWithdrawalInContext(wCtx, {
+    profile: buyerA,
+    amount: 300_000,
+    bankName: "Techcombank",
+    bankAccountNumber: "190333444555",
+    bankAccountName: "NGUYEN VAN A",
+  });
+  reviewWithdrawalInContext(wCtx, {
+    withdrawalId: wd2.id,
+    decision: "completed",
+    adminNote: "FT123456",
+  });
+  assert.equal(wd2.status, "completed");
+  assert.equal(wCtx.wallets[0].available, 700_000);
+  assert.equal(wCtx.wallets[0].withdrawPending, 0);
+  assert.equal(wCtx.wallets[0].withdrawPaid, 300_000);
+  assert.equal(sumAllWallets(wCtx.wallets), initialTotal);
 });

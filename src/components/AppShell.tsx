@@ -111,7 +111,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {!hideMobileBottomNav ? <MobileBottomNav /> : null}
 
-      <AuthDialog open={authDialogOpen} onClose={closeAuthDialog} onSuccess={refreshData} />
+      <AuthDialog
+        open={authDialogOpen}
+        googleOAuthEnabled={Boolean(data.googleOAuthEnabled)}
+        onClose={closeAuthDialog}
+        onSuccess={refreshData}
+      />
 
       <ListingFormDialog
         open={formDialogOpen}

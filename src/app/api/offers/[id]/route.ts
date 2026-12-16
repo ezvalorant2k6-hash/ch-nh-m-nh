@@ -1,18 +1,25 @@
 import { NextRequest, NextResponse } from "next/server";
-import { jsonError, resolveCurrentProfile } from "@/lib/api-helpers";
+import {
+  jsonError,
+  requireUserPhone,
+  resolveAuthenticatedProfile,
+} from "@/lib/api-helpers";
 import { isSandboxModeEnabled } from "@/lib/catalog";
 import {
-  counterOfferInContext,
-  tryAcceptOfferInContext,
-  withdrawOrRejectOfferInContext,
-} from "@/lib/domain";
-import { mutateDatabaseState } from "@/lib/storage";
+  acceptOfferAtomic,
+  counterOfferRecord,
+  readDatabaseState,
+  withdrawOrRejectOfferRecord,
+} from "@/lib/storage";
 
 export async function POST(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const user = await resolveAuthenticatedProfile();
+    if (!user) return jsonError("Vui lòng đăng nhập.", 401);
+
     const { id } = await context.params;
     const body = (await req.json()) as {
       action?: unknown;
@@ -21,76 +28,92 @@ export async function POST(
     };
     const action = String(body.action ?? "");
 
-    const result = await mutateDatabaseState(async (state) => {
-      const user = await resolveCurrentProfile(state);
-      if (!user) return { error: "Vui lòng đăng nhập.", status: 401 as const };
-
-      const targetOffer = state.offers.find((o) => o.id === id && !o.deletedAt);
-      if (!targetOffer) return { error: "Không tìm thấy đề nghị.", status: 404 as const };
-
-      switch (action) {
-        case "counter": {
-          const offer = counterOfferInContext(state, id, user.id, Number(body.amount ?? 0));
-          return { offer };
-        }
-        case "accept_counter": {
-          const accepted = tryAcceptOfferInContext(state, id, user.id, "buyer_accept_counter");
-          if (!accepted.ok) {
-            return { error: accepted.error, status: 400 as const };
-          }
-          return { order: accepted.order };
-        }
-        case "decline_counter": {
-          const offer = withdrawOrRejectOfferInContext(state, id, user.id, "decline_counter");
-          return { offer };
-        }
-        case "accept": {
-          const accepted = tryAcceptOfferInContext(state, id, user.id, "seller_accept");
-          if (!accepted.ok) {
-            return { error: accepted.error, status: 400 as const };
-          }
-          return { order: accepted.order };
-        }
-        case "reject": {
-          const offer = withdrawOrRejectOfferInContext(state, id, user.id, "reject");
-          return { offer };
-        }
-        case "withdraw": {
-          const offer = withdrawOrRejectOfferInContext(
-            state,
-            id,
-            user.id,
-            "withdraw",
-            String(body.reason ?? "")
-          );
-          return { offer };
-        }
-        case "virtual_accept": {
-          if (!isSandboxModeEnabled()) {
-            return { error: "Chức năng mô phỏng đang tắt.", status: 403 as const };
-          }
-          const sellerProfile = state.profiles.find((p) => p.id === targetOffer.sellerId);
-          if (!sellerProfile?.isVirtual) {
-            return { error: "Chỉ đối tác ảo mới dùng được thao tác giả lập này.", status: 400 as const };
-          }
-          if (targetOffer.buyerId !== user.id) {
-            return { error: "Bạn không phải người gửi đề nghị này.", status: 403 as const };
-          }
-          const accepted = tryAcceptOfferInContext(state, id, sellerProfile.id, "seller_accept");
-          if (!accepted.ok) {
-            return { error: accepted.error, status: 400 as const };
-          }
-          return { order: accepted.order };
-        }
-        default:
-          return { error: "Thao tác đề nghị chưa được hỗ trợ.", status: 400 as const };
-      }
-    });
-
-    if ("error" in result && result.error) {
-      return jsonError(result.error, result.status);
+    if (action === "accept" || action === "accept_counter" || action === "counter") {
+      const phoneErr = requireUserPhone(user);
+      if (phoneErr) return jsonError(phoneErr, 400);
     }
-    return NextResponse.json({ ok: true, ...result });
+
+    switch (action) {
+      case "counter": {
+        const res = await counterOfferRecord({
+          offerId: id,
+          sellerId: user.id,
+          amount: Number(body.amount ?? 0),
+        });
+        if (!res.ok) return jsonError(res.error, res.status);
+        return NextResponse.json({ ok: true, offer: res.offer });
+      }
+      case "accept_counter": {
+        const accepted = await acceptOfferAtomic({
+          offerId: id,
+          actorId: user.id,
+          mode: "buyer_accept_counter",
+        });
+        if (!accepted.ok) return jsonError(accepted.error, 400);
+        return NextResponse.json({ ok: true, order: accepted.order });
+      }
+      case "decline_counter": {
+        const res = await withdrawOrRejectOfferRecord({
+          offerId: id,
+          actorId: user.id,
+          mode: "decline_counter",
+        });
+        if (!res.ok) return jsonError(res.error, res.status);
+        return NextResponse.json({ ok: true, offer: res.offer });
+      }
+      case "accept": {
+        const accepted = await acceptOfferAtomic({
+          offerId: id,
+          actorId: user.id,
+          mode: "seller_accept",
+        });
+        if (!accepted.ok) return jsonError(accepted.error, 400);
+        return NextResponse.json({ ok: true, order: accepted.order });
+      }
+      case "reject": {
+        const res = await withdrawOrRejectOfferRecord({
+          offerId: id,
+          actorId: user.id,
+          mode: "reject",
+        });
+        if (!res.ok) return jsonError(res.error, res.status);
+        return NextResponse.json({ ok: true, offer: res.offer });
+      }
+      case "withdraw": {
+        const res = await withdrawOrRejectOfferRecord({
+          offerId: id,
+          actorId: user.id,
+          mode: "withdraw",
+          reason: String(body.reason ?? ""),
+        });
+        if (!res.ok) return jsonError(res.error, res.status);
+        return NextResponse.json({ ok: true, offer: res.offer });
+      }
+      case "virtual_accept": {
+        if (!isSandboxModeEnabled()) {
+          return jsonError("Chức năng mô phỏng đang tắt.", 403);
+        }
+        const state = await readDatabaseState();
+        const targetOffer = state.offers.find((o) => o.id === id && !o.deletedAt);
+        if (!targetOffer) return jsonError("Không tìm thấy đề nghị.", 404);
+        const sellerProfile = state.profiles.find((p) => p.id === targetOffer.sellerId);
+        if (!sellerProfile?.isVirtual) {
+          return jsonError("Chỉ đối tác ảo mới dùng được thao tác giả lập này.", 400);
+        }
+        if (targetOffer.buyerId !== user.id) {
+          return jsonError("Bạn không phải người gửi đề nghị này.", 403);
+        }
+        const accepted = await acceptOfferAtomic({
+          offerId: id,
+          actorId: sellerProfile.id,
+          mode: "seller_accept",
+        });
+        if (!accepted.ok) return jsonError(accepted.error, 400);
+        return NextResponse.json({ ok: true, order: accepted.order });
+      }
+      default:
+        return jsonError("Thao tác đề nghị chưa được hỗ trợ.", 400);
+    }
   } catch (err) {
     return jsonError(err instanceof Error ? err.message : "Không thể xử lý đề nghị.");
   }

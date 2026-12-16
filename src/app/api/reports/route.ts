@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { jsonError, resolveCurrentProfile } from "@/lib/api-helpers";
-import { mutateDatabaseState } from "@/lib/storage";
-import type { Report } from "@/types/secondhand";
+import { jsonError, resolveAuthenticatedProfile } from "@/lib/api-helpers";
+import { createReportRecord } from "@/lib/storage";
 
 export async function POST(req: NextRequest) {
   try {
+    const user = await resolveAuthenticatedProfile();
+    if (!user) return jsonError("Vui lòng đăng nhập để gửi báo cáo.", 401);
+
     const body = (await req.json()) as {
       kind?: unknown;
       targetId?: unknown;
@@ -19,40 +21,14 @@ export async function POST(req: NextRequest) {
       return jsonError("Lý do báo cáo cần dài từ 5 đến 600 ký tự.");
     }
 
-    const result = await mutateDatabaseState(async (state) => {
-      const user = await resolveCurrentProfile(state);
-      if (!user) return { error: "Vui lòng đăng nhập để gửi báo cáo.", status: 401 as const };
-
-      let targetLabel = targetId;
-      if (kind === "product") {
-        const item = state.listings.find((l) => l.id === targetId && !l.deletedAt);
-        if (!item) return { error: "Không tìm thấy món bị báo cáo.", status: 404 as const };
-        targetLabel = `${item.title} (${item.sellerName})`;
-      } else {
-        const targetUser = state.profiles.find((p) => p.id === targetId && !p.deletedAt);
-        if (!targetUser) return { error: "Không tìm thấy tài khoản bị báo cáo.", status: 404 as const };
-        targetLabel = targetUser.displayName;
-      }
-
-      const report: Report = {
-        id: `rep_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-        reporterId: user.id,
-        reporterName: user.displayName,
-        kind,
-        targetId,
-        targetLabel,
-        reason,
-        status: "open",
-        note: "",
-        createdAt: new Date().toISOString(),
-        reviewedAt: null,
-        deletedAt: null,
-      };
-      state.reports.unshift(report);
-      return { report };
+    const result = await createReportRecord({
+      reporter: user,
+      kind,
+      targetId,
+      reason,
     });
 
-    if ("error" in result && result.error) {
+    if (!result.ok) {
       return jsonError(result.error, result.status);
     }
     return NextResponse.json({ ok: true, report: result.report }, { status: 201 });

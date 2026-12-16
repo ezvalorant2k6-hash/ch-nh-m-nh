@@ -1,15 +1,15 @@
 import { cache } from "react";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
-import { resolveCurrentProfile } from "@/lib/api-helpers";
+import { resolveAuthenticatedProfile, sanitizeOwnProfile } from "@/lib/api-helpers";
 import { isSandboxModeEnabled } from "@/lib/catalog";
-import { reconcileExpiredOffersInContext } from "@/lib/domain";
 import {
-  ensureProfileWallet,
+  createDefaultWallet,
   getStorageMode,
-  mutateDatabaseState,
   readDatabaseState,
+  reconcileExpiredOffersAtomic,
   type AppDatabaseState,
 } from "@/lib/storage";
+import { isGoogleOAuthEnabled } from "@/lib/supabase-auth";
 import type { BootstrapPayload, Listing, MarketplaceStats, SellerStats } from "@/types/secondhand";
 
 function isSeedId(id: string): boolean {
@@ -132,6 +132,7 @@ function buildMarketplaceStats(state: AppDatabaseState): MarketplaceStats {
 
 export async function buildBootstrapPayload(): Promise<BootstrapPayload> {
   const sandboxMode = isSandboxModeEnabled();
+  const googleOAuthEnabled = isGoogleOAuthEnabled();
   const feedbackFormUrl = process.env.NEXT_PUBLIC_FEEDBACK_FORM_URL?.trim() ?? "";
 
   let state = await readDatabaseState();
@@ -145,14 +146,13 @@ export async function buildBootstrapPayload(): Promise<BootstrapPayload> {
   });
 
   if (hasReconcilable) {
-    state = await mutateDatabaseState((draft) => {
-      reconcileExpiredOffersInContext(draft);
-      return draft;
-    });
+    await reconcileExpiredOffersAtomic();
+    state = await readDatabaseState();
   }
 
   const isAdmin = await isAdminAuthenticated();
-  const currentUser = await resolveCurrentProfile(state);
+  const rawCurrentUser = await resolveAuthenticatedProfile();
+  const currentUser = rawCurrentUser ? sanitizeOwnProfile(rawCurrentUser) : null;
   const uid = currentUser?.id ?? null;
 
   const activeListings = state.listings.filter(
@@ -219,13 +219,19 @@ export async function buildBootstrapPayload(): Promise<BootstrapPayload> {
     }
   }
 
+  const currentWallet = uid
+    ? state.wallets.find((w) => w.profileId === uid) ??
+      createDefaultWallet(uid, 0, new Date().toISOString())
+    : null;
+
   return {
     storageMode: getStorageMode(),
     sandboxMode,
+    googleOAuthEnabled,
     feedbackFormUrl,
     isAdmin,
     currentUser,
-    wallet: uid ? ensureProfileWallet(state, uid) : null,
+    wallet: currentWallet,
     settings,
     listings: activeListings,
     savedListingIds: uid
@@ -242,13 +248,24 @@ export async function buildBootstrapPayload(): Promise<BootstrapPayload> {
           .filter((t) => !t.deletedAt && t.profileId === uid && (sandboxMode || !t.isSandboxCredit))
           .map((t) => ({ ...t, proofImagePath: t.proofImagePath ? "uploaded" : null }))
       : [],
+    withdrawals: uid
+      ? state.walletWithdrawals.filter((w) => !w.deletedAt && w.profileId === uid)
+      : [],
     serviceRequests: uid
       ? state.serviceRequests.filter((s) => !s.deletedAt && s.profileId === uid)
       : [],
     reviews: state.reviews.filter((r) => !r.deletedAt),
     ledger: uid ? state.ledger.filter((l) => l.profileId === uid).slice(0, 60) : [],
     virtualPartners: sandboxMode
-      ? state.profiles.filter((p) => !p.deletedAt && p.isVirtual)
+      ? state.profiles
+          .filter((p) => !p.deletedAt && p.isVirtual)
+          .map((p) => ({
+            ...p,
+            identifier: "",
+            email: "",
+            phone: "",
+            authUserId: null,
+          }))
       : [],
     peerNames,
     stats: buildMarketplaceStats(state),

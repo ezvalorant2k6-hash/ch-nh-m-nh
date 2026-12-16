@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
-import { mutateDatabaseState } from "@/lib/storage";
+import { updateReportStatusRecord } from "@/lib/storage";
 
 export async function PATCH(
   req: NextRequest,
@@ -22,16 +22,8 @@ export async function PATCH(
     }
     const note = String(body.note ?? "").trim().slice(0, 400);
 
-    const result = await mutateDatabaseState((state) => {
-      const report = state.reports.find((r) => r.id === id && !r.deletedAt);
-      if (!report) return { error: "Không tìm thấy báo cáo.", status: 404 as const };
-      report.status = status;
-      report.note = note;
-      report.reviewedAt = status === "open" ? null : new Date().toISOString();
-      return { report };
-    });
-
-    if ("error" in result && result.error) {
+    const result = await updateReportStatusRecord({ id, status, note });
+    if (!result.ok) {
       return NextResponse.json({ error: result.error }, { status: result.status });
     }
     return NextResponse.json({ ok: true, report: result.report });

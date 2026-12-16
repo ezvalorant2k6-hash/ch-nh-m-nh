@@ -17,6 +17,7 @@ import type {
   Profile,
   ShippingPayer,
   Wallet,
+  WalletWithdrawal,
 } from "@/types/secondhand";
 
 export interface DomainContext {
@@ -58,7 +59,9 @@ export function totalWalletMoney(wallet: Wallet): number {
     wallet.platformFees +
     wallet.shippingPaid +
     wallet.refundPending +
-    wallet.refundPaid
+    wallet.refundPaid +
+    (wallet.withdrawPending ?? 0) +
+    (wallet.withdrawPaid ?? 0)
   );
 }
 
@@ -1062,4 +1065,136 @@ export function resolveReconciliationInContext(
     pushOrderHistory(order, `Admin đối soát hoàn tiền cho người mua: ${cleanNote}`, nowIso);
   }
   return order;
+}
+
+export interface WithdrawalContext extends DomainContext {
+  walletWithdrawals: WalletWithdrawal[];
+}
+
+export function requestWithdrawalInContext(
+  ctx: WithdrawalContext,
+  params: {
+    profile: Profile;
+    amount: number;
+    bankName: string;
+    bankAccountNumber: string;
+    bankAccountName: string;
+    note?: string;
+    nowMs?: number;
+  }
+): WalletWithdrawal {
+  const nowMs = params.nowMs ?? Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const amount = validatePositiveVnd(params.amount);
+  if (amount < 20_000 || amount > 20_000_000) {
+    throw new Error("Số tiền rút mỗi lần từ 20.000đ đến 20.000.000đ.");
+  }
+
+  const bankName = params.bankName.trim();
+  const bankAccountNumber = params.bankAccountNumber.trim();
+  const bankAccountName = params.bankAccountName.trim();
+  if (bankName.length < 2 || bankAccountNumber.length < 5 || bankAccountName.length < 2) {
+    throw new Error("Vui lòng nhập đầy đủ thông tin tài khoản ngân hàng nhận tiền.");
+  }
+
+  const wallet = requireWallet(ctx.wallets, params.profile.id);
+  if (wallet.available < amount) {
+    throw new Error("Số dư khả dụng chưa đủ để tạo lệnh rút.");
+  }
+
+  wallet.available -= amount;
+  wallet.withdrawPending = (wallet.withdrawPending ?? 0) + amount;
+  wallet.updatedAt = nowIso;
+
+  const withdrawal: WalletWithdrawal = {
+    id: `wd_${nowMs}_${Math.random().toString(36).slice(2, 7)}`,
+    profileId: params.profile.id,
+    profileName: params.profile.displayName,
+    amount,
+    bankName,
+    bankAccountNumber,
+    bankAccountName,
+    note: (params.note ?? "").trim().slice(0, 300),
+    status: "pending",
+    adminNote: "",
+    createdAt: nowIso,
+    reviewedAt: null,
+    deletedAt: null,
+  };
+  ctx.walletWithdrawals.unshift(withdrawal);
+
+  appendLedger(
+    ctx,
+    {
+      profileId: params.profile.id,
+      type: "wallet_withdraw_request",
+      text: `Tạo lệnh rút tiền về ${bankName} (${bankAccountNumber})`,
+      referenceId: withdrawal.id,
+      deltaAvailable: -amount,
+    },
+    nowIso
+  );
+
+  return withdrawal;
+}
+
+export function reviewWithdrawalInContext(
+  ctx: WithdrawalContext,
+  params: {
+    withdrawalId: string;
+    decision: "completed" | "rejected";
+    adminNote?: string;
+    nowMs?: number;
+  }
+): WalletWithdrawal {
+  const nowMs = params.nowMs ?? Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const wd = ctx.walletWithdrawals.find((w) => w.id === params.withdrawalId && !w.deletedAt);
+  if (!wd) throw new Error("Không tìm thấy lệnh rút tiền.");
+  if (wd.status !== "pending") {
+    throw new Error("Lệnh rút tiền này đã được xử lý trước đó.");
+  }
+
+  const wallet = requireWallet(ctx.wallets, wd.profileId);
+  const currentPending = wallet.withdrawPending ?? 0;
+  if (currentPending < wd.amount) {
+    throw new Error("Số dư chờ rút của ví không khớp.");
+  }
+
+  const cleanNote = (params.adminNote ?? "").trim().slice(0, 400);
+  wallet.withdrawPending = currentPending - wd.amount;
+  wallet.updatedAt = nowIso;
+
+  if (params.decision === "completed") {
+    wallet.withdrawPaid = (wallet.withdrawPaid ?? 0) + wd.amount;
+    appendLedger(
+      ctx,
+      {
+        profileId: wd.profileId,
+        type: "wallet_withdraw_completed",
+        text: `Đã chuyển khoản rút tiền ${wd.amount.toLocaleString("vi-VN")}đ${cleanNote ? ` (${cleanNote})` : ""}`,
+        referenceId: wd.id,
+        deltaAvailable: 0,
+      },
+      nowIso
+    );
+  } else {
+    wallet.available += wd.amount;
+    appendLedger(
+      ctx,
+      {
+        profileId: wd.profileId,
+        type: "wallet_withdraw_rejected",
+        text: `Hoàn lại tiền do lệnh rút chưa được duyệt${cleanNote ? ` (${cleanNote})` : ""}`,
+        referenceId: wd.id,
+        deltaAvailable: wd.amount,
+      },
+      nowIso
+    );
+  }
+
+  wd.status = params.decision;
+  wd.adminNote = cleanNote;
+  wd.reviewedAt = nowIso;
+  return wd;
 }

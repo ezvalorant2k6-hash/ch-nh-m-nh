@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
-import { mutateDatabaseState, savePublicUpload } from "@/lib/storage";
+import { savePublicUpload, updateShopSettingsRecord } from "@/lib/storage";
 
 export async function PATCH(req: NextRequest) {
   if (!(await isAdminAuthenticated())) {
@@ -44,15 +44,13 @@ export async function PATCH(req: NextRequest) {
       }
     }
 
-    const updated = await mutateDatabaseState((state) => {
-      if (shopName) state.settings.shopName = shopName;
-      if (announcement !== undefined) state.settings.announcement = announcement;
-      if (bankName !== undefined) state.settings.bankName = bankName;
-      if (bankAccountNumber !== undefined) state.settings.bankAccountNumber = bankAccountNumber;
-      if (bankAccountName !== undefined) state.settings.bankAccountName = bankAccountName;
-      if (qrImageUrl) state.settings.qrImageUrl = qrImageUrl;
-      state.settings.updatedAt = new Date().toISOString();
-      return state.settings;
+    const updated = await updateShopSettingsRecord({
+      shopName,
+      announcement,
+      bankName,
+      bankAccountNumber,
+      bankAccountName,
+      qrImageUrl,
     });
 
     return NextResponse.json({ ok: true, settings: updated });

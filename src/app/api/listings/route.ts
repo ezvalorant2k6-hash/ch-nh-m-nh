@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { jsonError, resolveCurrentProfile } from "@/lib/api-helpers";
+import {
+  jsonError,
+  requireUserPhone,
+  resolveAuthenticatedProfile,
+} from "@/lib/api-helpers";
 import {
   normalizeCategory,
   normalizeCondition,
@@ -7,7 +11,7 @@ import {
 } from "@/lib/catalog";
 import { validatePositiveVnd } from "@/lib/domain";
 import {
-  mutateDatabaseState,
+  createListingRecord,
   readDatabaseState,
   savePublicUpload,
 } from "@/lib/storage";
@@ -23,6 +27,15 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
+    const user = await resolveAuthenticatedProfile();
+    if (!user) {
+      return jsonError("Vui lòng đăng nhập trước khi đăng bán món.", 401);
+    }
+    const phoneErr = requireUserPhone(user);
+    if (phoneErr) {
+      return jsonError(phoneErr, 400);
+    }
+
     const contentType = req.headers.get("content-type") ?? "";
     let title = "";
     let description = "";
@@ -76,7 +89,11 @@ export async function POST(req: NextRequest) {
           }
         }
       }
-      if (typeof body.imageUrl === "string" && body.imageUrl.trim() && !imageUrls.includes(body.imageUrl.trim())) {
+      if (
+        typeof body.imageUrl === "string" &&
+        body.imageUrl.trim() &&
+        !imageUrls.includes(body.imageUrl.trim())
+      ) {
         imageUrls.unshift(body.imageUrl.trim());
       }
     }
@@ -89,43 +106,33 @@ export async function POST(req: NextRequest) {
     }
     const price = validatePositiveVnd(priceRaw);
 
-    const created = await mutateDatabaseState<Listing | null>(async (state) => {
-      const user = await resolveCurrentProfile(state);
-      if (!user) return null;
+    const nowIso = new Date().toISOString();
+    const listing: Listing = {
+      id: `lst_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      sellerId: user.id,
+      sellerName: user.displayName,
+      sellerIsVirtual: false,
+      title,
+      description,
+      price,
+      category: normalizeCategory(categoryRaw),
+      condition: normalizeCondition(conditionRaw),
+      district: normalizeDistrict(districtRaw || user.district),
+      meetupSpot,
+      negotiable,
+      imageUrl: imageUrls[0] ?? "",
+      imageUrls: imageUrls.slice(0, 5),
+      status: "available",
+      confirmedAt: nowIso,
+      urgentFair: false,
+      allowFairRec: true,
+      fairDismissedUntil: null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      deletedAt: null,
+    };
 
-      const nowIso = new Date().toISOString();
-      const listing: Listing = {
-        id: `lst_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-        sellerId: user.id,
-        sellerName: user.displayName,
-        sellerIsVirtual: false,
-        title,
-        description,
-        price,
-        category: normalizeCategory(categoryRaw),
-        condition: normalizeCondition(conditionRaw),
-        district: normalizeDistrict(districtRaw || user.district),
-        meetupSpot,
-        negotiable,
-        imageUrl: imageUrls[0] ?? "",
-        imageUrls: imageUrls.slice(0, 5),
-        status: "available",
-        confirmedAt: nowIso,
-        urgentFair: false,
-        allowFairRec: true,
-        fairDismissedUntil: null,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-        deletedAt: null,
-      };
-      state.listings.unshift(listing);
-      return listing;
-    });
-
-    if (!created) {
-      return jsonError("Vui lòng đăng nhập trước khi đăng bán món.", 401);
-    }
-
+    const created = await createListingRecord(listing);
     return NextResponse.json({ ok: true, listing: created }, { status: 201 });
   } catch (err) {
     return jsonError(err instanceof Error ? err.message : "Không thể đăng món.");
