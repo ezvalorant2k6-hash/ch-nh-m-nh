@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CheckCircle2,
   Edit3,
@@ -46,7 +46,7 @@ export function WantedView() {
     return posts.filter((p) => p.district === filterDistrict);
   }, [posts, filterDistrict]);
 
-  function openCreate() {
+  const openCreate = useCallback(() => {
     if (!currentUser) {
       openAuthDialog();
       return;
@@ -61,7 +61,27 @@ export function WantedView() {
     setPreviewUrl("");
     setRemoveImage(false);
     setDialogOpen(true);
-  }
+  }, [currentUser, openAuthDialog]);
+
+  const handledNewParamRef = useRef(false);
+  const wantNew = searchParams.get("new") === "1";
+
+  useEffect(() => {
+    if (!wantNew) {
+      handledNewParamRef.current = false;
+      return;
+    }
+    if (handledNewParamRef.current) return;
+    handledNewParamRef.current = true;
+
+    openCreate();
+
+    const nextUrl =
+      filterDistrict === "ALL"
+        ? "/wanted"
+        : `/wanted?district=${encodeURIComponent(filterDistrict)}`;
+    router.replace(nextUrl, { scroll: false });
+  }, [wantNew, filterDistrict, openCreate, router]);
 
   function openEdit(post: WantedPost) {
     setEditingPost(post);

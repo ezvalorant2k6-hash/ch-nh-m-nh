@@ -7,6 +7,7 @@ import { ChevronLeft, ChevronRight, Heart, ShieldCheck } from "lucide-react";
 import { useApp } from "@/components/AppContext";
 import { CategoryIcon } from "@/components/CategoryIcon";
 import { ConditionFilter } from "@/components/ConditionFilter";
+import { HomeWantedStrip } from "@/components/HomeWantedStrip";
 import { ListingPhoto } from "@/components/ListingPhoto";
 import { PriceRangeFilter } from "@/components/PriceRangeFilter";
 import {
@@ -22,6 +23,12 @@ import {
 } from "@/lib/catalog";
 import { formatRelativeTimeVN, formatVND } from "@/lib/format";
 import type { Category, Listing } from "@/types/secondhand";
+
+const CATEGORY_SHORT_LABELS: Partial<Record<Category, string>> = {
+  "Máy tính & thiết bị văn phòng": "Máy tính & VP",
+  "Điện tử, âm thanh & máy ảnh": "Điện tử & Ảnh",
+  "Trang trí & đồ dùng nhà cửa": "Trang trí nhà",
+};
 
 export function BrowseView() {
   const router = useRouter();
@@ -174,43 +181,33 @@ export function BrowseView() {
             Giữ tiền khi chốt · Phí 0đ (Beta)
           </span>
           <span className="hidden sm:inline">
-            Giao dịch quanh khu · Chỉ giữ tiền khi người bán nhận đề nghị · Phí bảo vệ 0đ (Beta) ·{" "}
-            <Link
-              href="/wanted"
-              className="font-semibold text-[#18181B] underline decoration-[#E85D2A] decoration-2 underline-offset-4 hover:text-[#E85D2A]"
-            >
-              Xem Bảng Cần mua →
-            </Link>
+            Giao dịch quanh khu · Chỉ giữ tiền khi người bán nhận đề nghị · Phí bảo vệ 0đ (Beta)
           </span>
         </div>
-        <Link
-          href="/wanted"
-          className="shrink-0 font-semibold text-[#E85D2A] sm:hidden"
-        >
-          Cần mua →
-        </Link>
         <span className="hidden shrink-0 text-xs text-[#71717A] sm:inline">
           Hà Nội · 6 quận nội thành
         </span>
       </div>
 
       {/* Thanh 16 danh mục minh họa 1 hàng cuộn ngang (icon trên, chữ 2 dòng dưới) */}
-      <section aria-label="16 danh mục đồ cũ" className="relative flex items-center gap-1.5 border-b border-[#E7E5E4] pb-3">
+      <section aria-label="16 danh mục đồ cũ" className="relative border-b border-[#E7E5E4] pb-3">
         {canScrollLeft ? (
-          <button
-            type="button"
-            onClick={() => scrollCategories(-1)}
-            aria-label="Cuộn danh mục sang trái"
-            className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] text-[#18181B] shadow-xs transition hover:bg-[#F6F4EF] sm:inline-flex"
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </button>
+          <div className="pointer-events-none absolute inset-y-0 left-0 z-10 hidden w-16 items-center justify-start bg-gradient-to-r from-[#FFFFFF] via-[#FFFFFF]/90 to-transparent pb-3 sm:flex">
+            <button
+              type="button"
+              onClick={() => scrollCategories(-1)}
+              aria-label="Cuộn danh mục sang trái"
+              className="pointer-events-auto inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] text-[#18181B] shadow-xs transition hover:bg-[#F6F4EF]"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+          </div>
         ) : null}
 
         <div
           ref={catScrollerRef}
           onScroll={updateCategoryScrollButtons}
-          className="no-scrollbar flex flex-1 items-start gap-1.5 overflow-x-auto py-1 sm:gap-2"
+          className="no-scrollbar flex items-start gap-1.5 overflow-x-auto py-1 sm:gap-2"
         >
           <button
             type="button"
@@ -257,21 +254,25 @@ export function BrowseView() {
                 >
                   <CategoryIcon category={cat} size={46} active={active} />
                 </span>
-                <span className="line-clamp-2 w-full text-[12px] leading-[1.3]">{cat}</span>
+                <span className="line-clamp-2 w-full text-[12px] leading-[1.3]">
+                  {CATEGORY_SHORT_LABELS[cat] ?? cat}
+                </span>
               </button>
             );
           })}
         </div>
 
         {canScrollRight ? (
-          <button
-            type="button"
-            onClick={() => scrollCategories(1)}
-            aria-label="Cuộn danh mục sang phải"
-            className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] text-[#18181B] shadow-xs transition hover:bg-[#F6F4EF] sm:inline-flex"
-          >
-            <ChevronRight className="h-4 w-4" />
-          </button>
+          <div className="pointer-events-none absolute inset-y-0 right-0 z-10 hidden w-16 items-center justify-end bg-gradient-to-l from-[#FFFFFF] via-[#FFFFFF]/90 to-transparent pb-3 sm:flex">
+            <button
+              type="button"
+              onClick={() => scrollCategories(1)}
+              aria-label="Cuộn danh mục sang phải"
+              className="pointer-events-auto inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] text-[#18181B] shadow-xs transition hover:bg-[#F6F4EF]"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
         ) : null}
       </section>
 
@@ -476,6 +477,8 @@ export function BrowseView() {
           </button>
         </nav>
       ) : null}
+
+      <HomeWantedStrip selectedDistrict={selectedDistrict} />
     </div>
   );
 }
