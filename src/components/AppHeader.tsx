@@ -5,6 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Bookmark,
+  Check,
   ChevronDown,
   ClipboardList,
   History,
@@ -40,8 +41,10 @@ export function AppHeader() {
   } = useApp();
 
   const [menuOpen, setMenuOpen] = useState(false);
+  const [districtMenuOpen, setDistrictMenuOpen] = useState(false);
   const [nonHomeQuery, setNonHomeQuery] = useState("");
   const menuRef = useRef<HTMLDivElement>(null);
+  const districtMenuRef = useRef<HTMLDivElement>(null);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pathnameRef = useRef(pathname);
   pathnameRef.current = pathname;
@@ -65,6 +68,7 @@ export function AppHeader() {
   useEffect(() => {
     clearDebounce();
     setMenuOpen(false);
+    setDistrictMenuOpen(false);
     if (pathname !== "/") {
       setNonHomeQuery("");
     }
@@ -99,6 +103,24 @@ export function AppHeader() {
       window.removeEventListener("keydown", onKeyDown);
     };
   }, [menuOpen]);
+
+  useEffect(() => {
+    if (!districtMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (districtMenuRef.current && !districtMenuRef.current.contains(e.target as Node)) {
+        setDistrictMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDistrictMenuOpen(false);
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [districtMenuOpen]);
 
   function handleDistrictChange(nextDistrict: District | "ALL") {
     clearDebounce();
@@ -189,44 +211,61 @@ export function AppHeader() {
             </span>
           </Link>
 
-          <div className="relative flex min-w-0 items-center sm:hidden">
-            <MapPin
-              aria-hidden="true"
-              className="pointer-events-none absolute left-2 h-3.5 w-3.5 text-[#18181B]"
-            />
-            <select
+          <div ref={districtMenuRef} className="relative flex min-w-0 items-center">
+            <button
+              type="button"
               aria-label="Chọn khu vực giao dịch"
-              value={selectedDistrict}
-              onChange={(e) => handleDistrictChange(e.target.value as District | "ALL")}
-              className="h-8 w-full max-w-[162px] cursor-pointer truncate whitespace-nowrap rounded-lg border border-transparent bg-[#F6F4EF] pr-1 pl-6 text-xs font-medium text-[#18181B] outline-none focus:border-[#18181B]"
+              aria-expanded={districtMenuOpen}
+              aria-haspopup="listbox"
+              onClick={() => setDistrictMenuOpen((o) => !o)}
+              className="inline-flex h-8 max-w-[162px] items-center gap-1.5 rounded-lg border border-transparent bg-[#F6F4EF] px-2.5 text-xs font-medium leading-none text-[#18181B] outline-none transition hover:border-[#E7E5E4] focus-visible:border-[#18181B] focus-visible:bg-[#FFFFFF] sm:h-9 sm:max-w-none sm:px-3 sm:text-[13px]"
             >
-              <option value="ALL">Tất cả khu vực</option>
-              {DISTRICTS.map((d) => (
-                <option key={d} value={d}>
-                  {d}
-                </option>
-              ))}
-            </select>
-          </div>
+              <MapPin aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[#18181B]" />
+              <span className="truncate whitespace-nowrap">
+                {selectedDistrict === "ALL" ? "Tất cả khu vực" : selectedDistrict}
+              </span>
+              <ChevronDown
+                aria-hidden="true"
+                className={`h-3.5 w-3.5 shrink-0 text-[#71717A] transition-transform duration-150 ${
+                  districtMenuOpen ? "rotate-180" : ""
+                }`}
+              />
+            </button>
 
-          <div className="relative hidden items-center sm:flex">
-            <MapPin
-              aria-hidden="true"
-              className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[#18181B]"
-            />
-            <select
-              aria-label="Chọn khu vực giao dịch"
-              value={selectedDistrict}
-              onChange={(e) => handleDistrictChange(e.target.value as District | "ALL")}
-              className="h-9 cursor-pointer rounded-lg border border-transparent bg-[#F6F4EF] pr-7 pl-7 text-[13px] font-medium text-[#18181B] outline-none transition hover:border-[#E7E5E4] focus:border-[#18181B] focus:bg-white"
-            >
-              <option value="ALL">Tất cả khu vực</option>
-              {DISTRICTS.map((d) => (
-                <option key={d} value={d}>
-                  {d}
-                </option>
-              ))}
-            </select>
+            {districtMenuOpen ? (
+              <div
+                role="listbox"
+                aria-label="Chọn khu vực giao dịch"
+                className="absolute left-0 top-full z-40 mt-2 w-48 rounded-lg border border-[#E7E5E4] bg-[#FFFFFF] p-1.5 shadow-lg"
+              >
+                {(["ALL", ...DISTRICTS] as Array<District | "ALL">).map((opt) => {
+                  const selected = selectedDistrict === opt;
+                  const label = opt === "ALL" ? "Tất cả khu vực" : opt;
+                  return (
+                    <button
+                      key={opt}
+                      type="button"
+                      role="option"
+                      aria-selected={selected}
+                      onClick={() => {
+                        handleDistrictChange(opt);
+                        setDistrictMenuOpen(false);
+                      }}
+                      className={`flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-[13px] font-medium transition ${
+                        selected
+                          ? "bg-[#FFEDE8] font-semibold text-[#E85D2A]"
+                          : "text-[#18181B] hover:bg-[#F6F4EF]"
+                      }`}
+                    >
+                      <span>{label}</span>
+                      {selected ? (
+                        <Check className="h-3.5 w-3.5 shrink-0 text-[#E85D2A]" />
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
           </div>
         </div>
 
